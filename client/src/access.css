@@ -1,0 +1,111 @@
+.access {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background:
+    linear-gradient(90deg, #0a100ff7, #0a100fa8),
+    url("/screenplay.jpg") center/cover;
+}
+.access form {
+  width: min(440px, 92vw);
+  background: #161719f7;
+  border: 1px solid #ffffff22;
+  border-radius: 18px;
+  padding: clamp(24px, 4vw, 44px);
+  box-shadow: 0 24px 70px #0006;
+}
+.access .brand {
+  padding: 0 0 32px;
+}
+.access h1 {
+  font:
+    clamp(29px, 4vw, 38px) "DM Serif Display",
+    serif;
+}
+.access p {
+  color: #b9b9bc;
+  margin: 7px 0 25px;
+}
+.access label {
+  display: block;
+  margin: 17px 0;
+  font-size: 13px;
+}
+.access input:not([type="checkbox"]) {
+  width: 100%;
+  display: block;
+  background: #101113;
+  border: 1px solid #393a40;
+  margin-top: 7px;
+  border-radius: 8px;
+  padding: 12px;
+  font-size: 16px;
+}
+.access .import {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  color: #ccc;
+}
+.access .import input {
+  margin-top: 4px;
+}
+.access [role="alert"],
+.saveError {
+  color: #ffaaa3;
+  overflow-wrap: anywhere;
+}
+.access button {
+  width: 100%;
+  margin-top: 12px;
+}
+.access label[for="password"] {
+  margin-bottom: 7px;
+}
+.password-field {
+  position: relative;
+  margin-bottom: 17px;
+}
+.access .password-field input {
+  padding-right: 48px;
+}
+.password-field input::-ms-reveal {
+  display: none;
+}
+.password-field button {
+  position: absolute;
+  inset: 0 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  margin: 0;
+  font-size: 18px;
+  color: #b9b9bc;
+}
+.password-field button:hover,
+.password-field button:focus-visible {
+  color: var(--gold);
+}
+.access .switch {
+  margin-top: 22px;
+  color: var(--gold);
+  font-size: 13px;
+}
+.profile .avatar {
+  background: #332b23;
+  color: var(--gold);
+  border-radius: 50%;
+  padding: 9px 14px;
+}
+.profile button {
+  margin-left: auto;
+  color: var(--gold);
+  font-size: 16px;
+  padding: 6px;
+}
+.saveError {
+  text-align: center;
+  padding: 8px;
+  background: #311d1d;
+}

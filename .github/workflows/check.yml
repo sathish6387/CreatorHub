@@ -1,0 +1,33 @@
+name: CreatorHub release checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      mongo:
+        image: mongo:8
+        ports:
+          - 27017:27017
+    env:
+      PDF_BROWSER: chromium
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            client/package-lock.json
+            server/package-lock.json
+      - run: npm ci --prefix client
+      - run: npm ci --prefix server
+      - run: npm audit --omit=dev --audit-level=high --prefix server
+      - run: npm audit --omit=dev --audit-level=high --prefix client
+      - run: node server/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+      - run: npm run test:all --prefix server
+      - run: docker compose --env-file deploy/.env.example config --quiet
+      - run: docker build -t creatorhub:check .
+      - run: docker run --rm --network host --init -i creatorhub:check node --input-type=module < server/release.test.mjs

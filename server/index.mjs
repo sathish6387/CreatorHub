@@ -1,0 +1,615 @@
+import { exportPdf } from "./pdf.mjs";
+import { installTeam, sharedProfile } from "./team.mjs";
+import express from "express";
+import helmet from "helmet";
+import { rateLimit } from "express-rate-limit";
+import { BSON } from "mongodb";
+import { settings, start } from "./runtime.mjs";
+import { z } from "zod";
+import { parseCookie } from "cookie";
+import { randomBytes, createHash, scrypt, timingSafeEqual } from "node:crypto";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
+
+const text = z.string(),
+  id = text.min(1).max(150),
+  pid = z.number().int().positive();
+const block = z.object({
+  id,
+  type: z.enum([
+    "action",
+    "character",
+    "dialogue",
+    "parenthetical",
+    "transition",
+  ]),
+  content: text,
+});
+const jpeg = text
+  .max(320000)
+  .regex(/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/);
+const scene = z.object({
+  location: text.optional(),
+  description: text.optional(),
+  setting: text.optional(),
+  time: text.optional(),
+  status: text.optional(),
+  notes: text.optional(),
+  characters: z.array(text).optional(),
+  references: z.array(jpeg).max(6).optional(),
+  id,
+  title: text,
+  heading: text,
+  blocks: z.array(block),
+});
+const event = z.object({
+  title: text,
+  heading: text.optional(),
+  sceneId: id,
+  updatedAt: z.iso.datetime(),
+  excerpt: text.max(150).optional(),
+});
+const screenplay = z.object({
+  unified: z.boolean().optional(),
+  scenes: z.array(scene).min(1),
+  activeSceneId: id,
+  updatedAt: z.iso.datetime().optional(),
+  reason: text.max(120).optional(),
+  history: z.array(event).max(60).optional(),
+});
+const plan = z.array(
+  z.object({
+    id,
+    number: z.number(),
+    heading: text,
+    setting: text,
+    time: text,
+    location: text,
+    status: text,
+    description: text,
+  }),
+);
+const project = z.object({
+  id: pid,
+  name: text.trim().min(1),
+  type: text,
+  status: text,
+  description: text,
+  created: z.iso.datetime(),
+  image: text
+    .max(320000)
+    .regex(/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/)
+    .optional(),
+  genre: text.optional(),
+  location: text.optional(),
+  startDate: text.optional(),
+  targetDate: text.optional(),
+});
+const profileName = text.trim().min(1).max(120);
+const profileFields = {
+  id,
+  name: profileName,
+  notes: text.max(4000).optional(),
+  image: jpeg.optional(),
+};
+const linked = { ...profileFields, sceneIds: z.array(id).max(5000) };
+const contact = {
+  ...profileFields,
+  email: z.union([z.literal(""), z.email().max(254)]),
+  phone: text.max(60),
+};
+const prep = z
+  .object({
+    shots: z
+      .array(
+        z.object({
+          id,
+          sceneId: id,
+          image: jpeg.optional(),
+          description: text.trim().min(1).max(1500),
+          angle: text.max(120),
+          movement: text.max(120),
+          lens: text.max(120),
+          done: z.boolean(),
+        }),
+      )
+      .optional(),
+    days: z
+      .array(
+        z.object({
+          id,
+          date: z.iso.date(),
+          call: z.iso.time({ precision: -1 }),
+          wrap: z.iso.time({ precision: -1 }),
+          meeting: text.trim().min(1).max(500),
+          notes: text.max(4000),
+          actualStart: z.iso.time({ precision: -1 }).optional(),
+          actualWrap: z.iso.time({ precision: -1 }).optional(),
+          report: text.max(4000).optional(),
+          sceneIds: z.array(id).min(1),
+          people: z.array(id),
+        }),
+      )
+      .optional(),
+    characters: z.array(z.object({ ...linked, appearance: text.max(1000) })),
+    cast: z.array(z.object({ ...contact, characterIds: z.array(id) })),
+    crew: z.array(
+      z.object({ ...contact, department: profileName, role: profileName }),
+    ),
+    locations: z.array(z.object({ ...linked, address: text.max(500) })),
+  })
+  .refine((data) => {
+    const ids = Object.values(data)
+      .flat()
+      .map((row) => row.id);
+    const names = data.characters.map((row) => row.name.toUpperCase());
+    const characters = new Set(data.characters.map((row) => row.id));
+    const people = new Set([...data.cast, ...data.crew].map((row) => row.id));
+    const days = data.days || [];
+    return (
+      new Set(days.map((day) => day.date)).size === days.length &&
+      days.every(
+        (day) =>
+          day.people.every((person) => people.has(person)) &&
+          new Set(day.sceneIds).size === day.sceneIds.length &&
+          new Set(day.people).size === day.people.length &&
+          (!day.actualWrap ||
+            (day.actualStart && day.actualStart !== day.actualWrap)) &&
+          day.call !== day.wrap,
+      ) &&
+      new Set(ids).size === ids.length &&
+      new Set(names).size === names.length &&
+      data.cast.every((row) =>
+        row.characterIds.every((key) => characters.has(key)),
+      )
+    );
+  });
+// Values are minor units. Even a full ledger sums within Number.MAX_SAFE_INTEGER.
+const money = z.number().int().min(0).max(1_000_000_000_000);
+const department = z.enum([
+  "Cast",
+  "Crew",
+  "Equipment",
+  "Locations",
+  "Art & wardrobe",
+  "Travel",
+  "Catering",
+  "Post-production",
+  "Other",
+]);
+const budget = z
+  .object({
+    currency: z.enum(["INR", "USD", "EUR", "GBP", "AUD", "CAD", "AED"]),
+    limit: money.positive(),
+    allocations: z.record(department, money),
+    expenses: z
+      .array(
+        z.object({
+          id,
+          category: department,
+          description: text.trim().min(1).max(240),
+          amount: money.positive(),
+          date: z.iso.date(),
+          paid: z.boolean(),
+          vendor: text.max(120),
+          dayId: id.optional(),
+        }),
+      )
+      .max(5000),
+  })
+  .refine(
+    (b) =>
+      Object.values(b.allocations).reduce((a, v) => a + v, 0) <= b.limit &&
+      new Set(b.expenses.map((e) => e.id)).size === b.expenses.length,
+  );
+const fields = {
+  budget,
+  prep,
+  projects: z
+    .array(project)
+    .refine((list) => new Set(list.map((p) => p.id)).size === list.length),
+  stars: z.array(pid),
+  script: screenplay,
+  scenes: plan,
+};
+const keyPattern =
+  /^(projects|stars|(script|prep|budget):[1-9]\d{0,15}|scenes:([1-9]\d{0,15}|all))$/;
+function validate(key, value) {
+  z.string().regex(keyPattern).parse(key);
+  // Old browser exports used bundled cover paths.
+  if (key === "projects" && Array.isArray(value)) {
+    value = value.map((p) =>
+      p?.image?.startsWith?.("/") ? { ...p, image: undefined } : p,
+    );
+  }
+  return fields[key.split(":")[0]].parse(value);
+}
+const credentials = z.object({
+  email: z.string().trim().toLowerCase().email().max(254),
+  password: text.min(8).max(256),
+});
+const registration = credentials.extend({
+  name: text.trim().min(1).max(80),
+  data: z.record(text.regex(keyPattern), z.unknown()).default({}),
+});
+const derive = promisify(scrypt);
+const hashPassword = (password, salt) =>
+  derive(password, salt, 64, {
+    N: 32768,
+    r: 8,
+    p: 3,
+    maxmem: 64 * 1024 * 1024,
+  });
+const tokenHash = (value) => createHash("sha256").update(value).digest("hex");
+const lifetime = 7 * 24 * 3600000;
+const cookieName = "creatorhub_session";
+const publicFields = { name: 1, email: 1, data: 1, version: 1, created: 1 };
+function profile({ _id, name, email, data, version, created }) {
+  return { user: { id: String(_id), name, email, created }, data, version };
+}
+function fail(res, status, error) {
+  return res.status(status).json({ error });
+}
+
+export async function makeApp(db, config = settings(process.env)) {
+  const cookieOptions = {
+    httpOnly: true,
+    sameSite: "strict",
+    secure: config.production,
+    path: "/api",
+  };
+  const drafts = db.collection("drafts");
+  const users = db.collection("users"),
+    sessions = db.collection("sessions");
+  await users.createIndex({ email: 1 }, { unique: true });
+  await sessions.createIndex({ expires: 1 }, { expireAfterSeconds: 0 });
+  const app = express();
+  if (config.proxyHops) app.set("trust proxy", config.proxyHops);
+  app.use(
+    helmet({
+      strictTransportSecurity: config.production ? undefined : false,
+      contentSecurityPolicy: {
+        directives: {
+          "upgrade-insecure-requests": config.production ? [] : null,
+        },
+      },
+    }),
+  );
+  app.get("/healthz", (_req, res) =>
+    res.set("Cache-Control", "no-store").json({ status: "ok" }),
+  );
+  app.get("/readyz", async (_req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      if (!app.locals.draining) {
+        await db.command({ ping: 1 }, { timeoutMS: 2000 });
+        return res.json({ status: "ready" });
+      }
+    } catch {
+      /* Keep driver details private. */
+    }
+    res.status(503).json({ status: "unavailable" });
+  });
+  if (config.production) {
+    const host = new URL(config.origin).host;
+    app.use((req, res, next) => {
+      if (!req.secure || req.get("host")?.toLowerCase() !== host)
+        return fail(res, 403, "Use the configured HTTPS site.");
+      if (
+        !["GET", "HEAD"].includes(req.method) &&
+        req.get("origin") !== config.origin
+      )
+        return fail(res, 403, "Invalid request origin.");
+      next();
+    });
+  }
+  const api = express.Router();
+  app.use("/api", api);
+  api.use((req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    if (
+      req.method !== "GET" &&
+      (req.get("X-CreatorHub") !== "1" ||
+        !req.is("application/json") ||
+        req.get("Sec-Fetch-Site") === "cross-site")
+    )
+      return fail(res, 403, "Invalid request origin.");
+    req.token = tokenHash(
+      parseCookie(req.headers.cookie || "")[cookieName] || "",
+    );
+    next();
+  });
+  api.use(
+    "/auth",
+    rateLimit({
+      windowMs: 15 * 60000,
+      limit: 25,
+      skipSuccessfulRequests: true,
+      message: { error: "Too many attempts. Try again in 15 minutes." },
+    }),
+  );
+  api.use(express.json({ limit: "10mb" }));
+  async function issue(req, res, user) {
+    const token = randomBytes(32).toString("hex");
+    await sessions.insertOne({
+      _id: tokenHash(token),
+      owner: user._id,
+      expires: new Date(Date.now() + lifetime),
+    });
+    await sessions.deleteOne({ _id: req.token });
+    res
+      .cookie(cookieName, token, { ...cookieOptions, maxAge: lifetime })
+      .json(profile(user));
+  }
+  api.post("/auth/register", async (req, res) => {
+    const { name, email, password, data } = registration.parse(req.body);
+    for (const key of Object.keys(data)) data[key] = validate(key, data[key]);
+    const salt = randomBytes(16).toString("hex");
+    const user = {
+      name,
+      email,
+      salt,
+      hash: (await hashPassword(password, salt)).toString("hex"),
+      created: Date.now(),
+      data,
+      version: 0,
+    };
+    if (BSON.calculateObjectSize(user) > 12000000)
+      return fail(res, 413, "Imported workspace is too large.");
+    try {
+      const result = await users.insertOne(user);
+      user._id = result.insertedId;
+    } catch (error) {
+      if (error.code === 11000)
+        return fail(
+          res,
+          409,
+          "This email is already registered. Sign in instead.",
+        );
+      throw error;
+    }
+    await issue(req, res, user);
+  });
+  api.post("/auth/login", async (req, res) => {
+    const { email, password } = credentials.parse(req.body);
+    const user = await users.findOne({ email });
+    const digest = await hashPassword(password, user?.salt || "unregistered");
+    if (!user || !timingSafeEqual(digest, Buffer.from(user.hash, "hex")))
+      return fail(res, 401, "Incorrect email or password.");
+    await issue(req, res, user);
+  });
+  api.post("/logout", async (req, res) => {
+    await sessions.deleteOne({ _id: req.token });
+    res.clearCookie(cookieName, cookieOptions).json({ ok: true });
+  });
+  api.use(async (req, res, next) => {
+    const session = await sessions.findOne({
+      _id: req.token,
+      expires: { $gt: new Date() },
+    });
+    if (!session) return fail(res, 401, "Session expired. Sign in again.");
+    req.owner = session.owner;
+    next();
+  });
+  await installTeam(api, users);
+  api.get("/workspace", async (req, res) => {
+    const user = await users.findOne(
+      { _id: req.owner, ...req.permission },
+      { projection: publicFields },
+    );
+    if (!user) return fail(res, 401, "Sign in again.");
+    res.json(req.access ? sharedProfile(req, user) : profile(user));
+  });
+  api.get("/projects/:id/drafts{/:draft}", async (req, res) => {
+    const projectId = z.coerce.number().int().positive().parse(req.params.id);
+    const user = await users.findOne(
+      { _id: req.owner, ...req.permission },
+      { projection: { ["versions." + projectId]: 1 } },
+    );
+    const ids = user?.versions?.[projectId] || [];
+    if (req.params.draft) {
+      if (!ids.includes(req.params.draft))
+        return fail(res, 404, "Draft unavailable.");
+      const draft = await drafts.findOne(
+        { _id: req.params.draft, owner: req.owner, projectId },
+        { projection: { owner: 0 } },
+      );
+      if (!draft) return fail(res, 404, "Draft unavailable.");
+      return res.json(draft);
+    }
+    const entries = await drafts
+      .find(
+        { owner: req.owner, projectId, _id: { $in: ids } },
+        { projection: { scenes: 0, owner: 0 } },
+      )
+      .sort({ number: -1 })
+      .toArray();
+    res.json(entries);
+  });
+  api.post("/pdf", rateLimit({ windowMs: 60000, limit: 10 }), exportPdf);
+  api.delete("/projects/:id", async (req, res) => {
+    const projectId = z.coerce.number().int().positive().parse(req.params.id);
+    const { version, account } = z
+      .object({ version: z.number().int().nonnegative(), account: text })
+      .parse(req.body);
+    if (account !== String(req.owner))
+      return fail(res, 403, "Account changed. Reload before editing.");
+    const script = "data.script:" + projectId;
+    const scenes = "data.scenes:" + projectId;
+    const result = await users.updateOne(
+      {
+        _id: req.owner,
+        version,
+        $or: [
+          { "data.projects.id": projectId },
+          { [script]: { $exists: true } },
+          { [scenes]: { $exists: true } },
+        ],
+      },
+      {
+        $pull: {
+          "data.projects": { id: projectId },
+          "data.stars": projectId,
+          team: { projectId },
+        },
+        $unset: {
+          ["feedback." + projectId]: "",
+          [script]: "",
+          [scenes]: "",
+          ["data.prep:" + projectId]: "",
+          ["data.budget:" + projectId]: "",
+          ["versions." + projectId]: "",
+        },
+        $inc: { version: 1 },
+      },
+    );
+    if (!result.matchedCount)
+      return fail(
+        res,
+        409,
+        "Project unavailable or workspace changed. Reload and try again.",
+      );
+    await drafts.deleteMany({
+      owner: req.owner,
+      projectId,
+      workspaceVersion: { $lte: version },
+    });
+    res.json({ version: version + 1 });
+  });
+  api.put("/workspace/:key", async (req, res) => {
+    const { version, account } = z
+      .object({ version: z.number().int().nonnegative(), account: text })
+      .parse(req.body);
+    if (account !== String(req.actor))
+      return fail(res, 403, "Account changed. Reload before editing.");
+    const key = req.params.key,
+      value = validate(key, req.body.value);
+    const match = { _id: req.owner, version, ...req.permission };
+    const existing = await users.findOne(match, {
+      projection: { data: 1, name: 1, versions: 1 },
+    });
+    if (!existing)
+      return fail(
+        res,
+        409,
+        "Workspace changed elsewhere. Copy unsaved edits and reload.",
+      );
+    if (key.startsWith("prep:") || key.startsWith("budget:")) {
+      const projectId = Number(key.split(":")[1]);
+      if (
+        !existing.data.projects?.some((p) => p.id === projectId) &&
+        !existing.data["script:" + projectId] &&
+        !existing.data["scenes:" + projectId]
+      )
+        return fail(res, 404, "Project unavailable.");
+      if (key.startsWith("budget:")) {
+        const previous = existing.data[key];
+        if (previous?.expenses.length && previous.currency !== value.currency)
+          return fail(res, 400, "Currency cannot change while expenses exist.");
+        const days = new Set(
+          (existing.data["prep:" + projectId]?.days || []).map((d) => d.id),
+        );
+        const links = new Map(previous?.expenses.map((e) => [e.id, e.dayId]));
+        if (
+          value.expenses.some(
+            (e) => e.dayId && !days.has(e.dayId) && links.get(e.id) !== e.dayId,
+          )
+        )
+          return fail(res, 400, "Choose a shoot day in this project.");
+      }
+    }
+    const old = existing.data[key];
+    existing.data[key] = value;
+    if (BSON.calculateObjectSize(existing.data) > 12000000)
+      return fail(res, 413, "Workspace storage limit reached.");
+    const update = { $set: { ["data." + key]: value }, $inc: { version: 1 } };
+    const staged = [];
+    if (key.startsWith("script:")) {
+      const projectId = Number(key.split(":")[1]);
+      const ids = existing.versions?.[projectId] || [];
+      const stage = (data, label, at, author) => {
+        staged.push({
+          _id: randomBytes(16).toString("hex"),
+          owner: req.owner,
+          projectId,
+          workspaceVersion: version + 1,
+          number: ids.length + staged.length + 1,
+          at,
+          author,
+          label,
+          scenes: data.scenes,
+          activeSceneId: data.activeSceneId,
+        });
+      };
+      if (!ids.length && old?.scenes)
+        stage(old, "Earlier screenplay", old.updatedAt || null, "Unknown");
+      if (
+        !old ||
+        !ids.length ||
+        value.reason ||
+        JSON.stringify(old.scenes) !== JSON.stringify(value.scenes)
+      ) {
+        stage(
+          value,
+          value.reason || value.history?.[0]?.title || "Script saved",
+          new Date().toISOString(),
+          req.identity?.name || existing.name,
+        );
+      }
+      if (staged.length) {
+        // Publish immutable revisions with the same version check as the current draft.
+        await drafts.insertMany(staged);
+        update.$push = {
+          ["versions." + projectId]: { $each: staged.map((d) => d._id) },
+        };
+      }
+    }
+    const result = await users.updateOne(match, update);
+    if (!result.matchedCount && staged.length)
+      await drafts.deleteMany({ _id: { $in: staged.map((d) => d._id) } });
+    if (!result.matchedCount)
+      return fail(
+        res,
+        409,
+        "Workspace changed elsewhere. Copy unsaved edits and reload.",
+      );
+    res.json({ version: version + 1 });
+  });
+  api.use((req, res) => fail(res, 404, "Unknown endpoint."));
+  app.use((err, req, res, next) => {
+    if (res.headersSent) return next(err);
+    if (err instanceof z.ZodError || err.status === 400)
+      return fail(
+        res,
+        400,
+        "Check your details or draft format and try again.",
+      );
+    if (err.status === 413) return fail(res, 413, "Request exceeds 10 MB.");
+    console.error("Request failed", err.name, err.code);
+    return fail(res, 503, "Database unavailable. Try again.");
+  });
+  const dist = fileURLToPath(new URL("../client/dist/", import.meta.url));
+  app.use(
+    "/assets",
+    express.static(resolve(dist, "assets"), { maxAge: "1y", immutable: true }),
+    (_req, res) => res.sendStatus(404),
+  );
+  app.use(express.static(dist, { index: false }));
+  app.get("/{*path}", (req, res) =>
+    res.set("Cache-Control", "no-cache").sendFile(resolve(dist, "index.html")),
+  );
+  return app;
+}
+if (resolve(process.argv[1] || "") === fileURLToPath(import.meta.url)) {
+  try {
+    await start(makeApp);
+  } catch (error) {
+    console.error(
+      "CreatorHub startup failed.",
+      error.constructor === Error ? error.message : error.name,
+      error.code || "",
+    );
+    process.exitCode = 1;
+  }
+}

@@ -1,0 +1,222 @@
+.team-page {
+  max-width: 1150px;
+  margin: 18px auto 70px;
+  color: #faf8f2;
+  overflow-wrap: anywhere;
+}
+.team-page h1 {
+  font:
+    clamp(36px, 4.5vw, 64px)/1.12 "DM Serif Display",
+    serif;
+  letter-spacing: -0.035em;
+  margin: 22px 0 12px;
+}
+.team-page h2 {
+  font-size: 22px;
+  letter-spacing: -0.03em;
+  font-weight: 560;
+  margin: 28px 0 12px;
+}
+.team-page p {
+  color: #bdbdc3;
+  line-height: 1.6;
+  font-size: 14px;
+  max-width: 65ch;
+}
+.team-page p[role="alert"] {
+  color: #ffb6aa;
+  padding-block: 12px;
+}
+.team-title,
+.team-row,
+.team-row span,
+.team-members form,
+.team-refresh,
+.team-page > a,
+.team-header,
+.team-header > a,
+.team-header > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.team-title,
+.team-row,
+.team-header {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.team-title :is(h1, h2) {
+  margin: 0;
+}
+.team-page > a:not(.team-row),
+.team-page button:not(.gold),
+.team-row span,
+.team-header > a,
+.team-header [aria-current] {
+  color: var(--gold);
+}
+.team-row {
+  border-bottom: 1px solid #ffffff1e;
+  padding: 18px 0;
+}
+.team-row > div,
+.team-row > strong {
+  flex: 1;
+  min-width: min(175px, 100%);
+}
+.team-row strong {
+  font-weight: 550;
+  font-size: 17px;
+}
+.team-row:hover,
+.team-page button:not(.gold):hover,
+.team-header a:hover {
+  color: white;
+}
+.team-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(22px, 4vw, 64px);
+  margin-top: 38px;
+}
+.team-columns > section,
+.team-columns > div {
+  border-top: 1px solid #ffffff25;
+  padding-top: 24px;
+  min-width: 0;
+}
+.team-columns h2 {
+  margin: 0;
+}
+.team-columns p {
+  margin-top: 8px;
+}
+.team-page form {
+  margin-block: 20px;
+}
+.team-page input:not([type="checkbox"]),
+.team-page select,
+.team-page textarea {
+  background: #1a1c1e;
+  color: #fff;
+  border: 1px solid #ffffff2b;
+  padding: 12px;
+  border-radius: 10px;
+  width: 100%;
+  min-width: 0;
+  font-size: 14px;
+  text-overflow: ellipsis;
+}
+.team-page textarea {
+  min-height: 100px;
+  resize: vertical;
+}
+.team-page input[type="checkbox"] {
+  accent-color: var(--gold);
+}
+.team-members form {
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+.team-members label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: #d3d3d7;
+  min-width: 0;
+}
+.team-members label:first-child {
+  flex: 1 1 190px;
+}
+.team-row select {
+  width: auto;
+  max-width: 100%;
+}
+.team-page button:disabled {
+  opacity: 0.5;
+}
+.team-notes form {
+  display: grid;
+  gap: 12px;
+}
+.team-notes article {
+  border-top: 1px solid #ffffff20;
+  padding: 20px 0;
+}
+.team-notes article p {
+  font-size: 12px;
+}
+.team-notes article div {
+  margin: 12px 0;
+  white-space: pre-wrap;
+}
+.team-notes article button {
+  margin-right: 20px;
+  font-size: 13px;
+}
+.team-header {
+  padding: 18px 4%;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+}
+.team-header > div {
+  gap: clamp(12px, 2vw, 34px);
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.team-header > span {
+  justify-self: end;
+  text-transform: capitalize;
+  color: #cdcdd1;
+}
+.team-reader article {
+  background: #faf7ee;
+  color: #222;
+  padding: clamp(16px, 3vw, 40px);
+  margin-top: 18px;
+  border-radius: 8px;
+  font:
+    15px/1.6 "Courier New",
+    monospace;
+}
+.team-reader article p {
+  color: inherit;
+  white-space: pre-wrap;
+}
+.team-reader h3,
+.team-reader .character,
+.team-reader .transition {
+  text-transform: uppercase;
+  font-weight: 700;
+}
+.team-reader .character,
+.team-reader .parenthetical {
+  text-align: center;
+}
+.team-reader .dialogue {
+  margin-inline: 15%;
+}
+.team-reader .transition {
+  text-align: right;
+}
+@media (max-width: 850px) {
+  .team-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .team-header {
+    grid-template-columns: 1fr 1fr;
+  }
+  .team-header > div {
+    grid-column: 1/-1;
+    grid-row: 2;
+    font-size: 13px;
+  }
+  .team-header > div:empty {
+    display: none;
+  }
+  .team-header > span {
+    grid-column: 2;
+    grid-row: 1;
+  }
+}

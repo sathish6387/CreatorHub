@@ -1,0 +1,444 @@
+.production-nav,
+.shoot-bar,
+.shoot-controls,
+.shot-actions,
+.shot-copy label,
+.shoot-calendar header,
+.shoot-day,
+.progress-line,
+.shoot-metrics,
+.call-sheet header,
+.shot-frame,
+.production .shoot-bar label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.shoot-log {
+  display: grid;
+  gap: 12px;
+  border-top: 1px solid var(--rule);
+  padding-top: 10px;
+}
+.shoot-log legend {
+  padding-right: 10px;
+  color: var(--gold);
+}
+.day-reports article {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  border-top: 1px solid var(--rule);
+  padding: 16px 0;
+}
+.day-reports article p {
+  color: var(--muted);
+  margin-top: 6px;
+}
+.day-reports button {
+  color: var(--gold);
+  flex: none;
+}
+.production-nav {
+  margin: 0 0 24px;
+  border-bottom: 1px solid #ffffff20;
+  gap: clamp(12px, 3vw, 48px);
+  flex-wrap: wrap;
+}
+.production-nav a {
+  font-weight: 530;
+  color: #b6b7bf;
+  padding: 13px 0;
+}
+.production-nav a[aria-current] {
+  color: var(--gold);
+  font-weight: 650;
+}
+.production-nav a:hover,
+.production a:not(.glass):hover,
+.shoot-day:hover,
+.shot-actions button:hover,
+.shoot-calendar button:hover,
+.progress-line button:hover {
+  color: var(--gold);
+}
+.production {
+  font-size: 15px;
+}
+.production button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.production h2 {
+  font-size: clamp(20px, 2vw, 28px);
+  font-weight: 550;
+  letter-spacing: -0.03em;
+}
+.production input[type="checkbox"] {
+  accent-color: var(--gold);
+  width: 17px;
+  height: 17px;
+}
+.production select {
+  background: #1c1d20;
+  color: #faf8f2;
+  border-radius: 10px;
+  padding: 12px 15px;
+  border: 1px solid #ffffff30;
+  max-width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.shoot-dialog select {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+}
+.shoot-dialog small,
+.shoot-bar span,
+.day-info p,
+.schedule-layout > div > p,
+.progress-line small,
+.progress-line > div,
+.shot-copy p,
+.shoot-metrics {
+  color: var(--muted);
+}
+.production [role="alert"] {
+  color: #ffb398;
+  margin: 15px 0;
+}
+.time-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.shoot-controls,
+.shoot-bar,
+.shoot-day,
+.call-sheet header {
+  flex-wrap: wrap;
+}
+.shoot-bar,
+.shoot-day,
+.shoot-calendar header,
+.call-sheet header {
+  justify-content: space-between;
+}
+.shoot-bar {
+  margin: 26px 0;
+}
+.shoot-bar select {
+  width: min(480px, 100%);
+}
+.shoot-bar button,
+.day-info a,
+.calendar-today,
+.production .prep-empty a,
+.progress-line a {
+  color: var(--gold);
+}
+.shoot-bar button:hover,
+.production .day-info a:hover,
+.production .progress-line a:hover {
+  color: white;
+}
+.shot-grid {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.shot-grid[data-view="board"] {
+  grid-template-columns: repeat(auto-fill, minmax(min(310px, 100%), 1fr));
+}
+.shot-grid article {
+  border: 1px solid var(--rule);
+  border-radius: 16px;
+  overflow: hidden;
+  background: #1b1c1e;
+}
+.shot-frame {
+  aspect-ratio: 16/9;
+  overflow: hidden;
+  width: 100%;
+  justify-content: center;
+  color: var(--muted);
+  background: linear-gradient(145deg, #282b2b, #17181a);
+}
+.shot-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .shot-frame img {
+    transition: transform 0.35s ease;
+  }
+  .shot-frame:hover img {
+    transform: scale(1.035);
+  }
+}
+.shot-copy {
+  padding: 18px;
+  display: grid;
+  gap: 14px;
+  align-items: center;
+}
+.shot-grid[data-view="shots"] .shot-copy {
+  grid-template-columns: auto 1fr auto;
+  gap: 28px;
+}
+.shot-copy label {
+  font-size: 14px;
+  color: var(--gold);
+  font-weight: 550;
+  gap: 8px;
+}
+.shot-copy strong {
+  font-weight: 530;
+  white-space: pre-wrap;
+}
+.shot-copy p,
+.progress-line small {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+}
+.shot-actions {
+  gap: 6px;
+}
+.shot-actions button,
+.shoot-calendar header button,
+.full-frame button {
+  padding: 12px;
+  background: #ffffff0b;
+  border-radius: 10px;
+}
+.shot-actions button:last-child {
+  margin-left: auto;
+}
+.full-frame {
+  margin: auto;
+  max-width: 94vw;
+  background: #131416;
+  color: white;
+  padding: 12px;
+  border-radius: 14px;
+}
+.full-frame img {
+  max-height: 74dvh;
+  margin: auto;
+}
+.full-frame p {
+  padding: 12px;
+  max-width: 75ch;
+  overflow-wrap: anywhere;
+}
+.full-frame button {
+  position: absolute;
+  right: 18px;
+  top: 18px;
+  background: #111c;
+}
+.full-frame::backdrop {
+  background: #000d;
+}
+.schedule-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  gap: clamp(24px, 5vw, 80px);
+  margin-top: 32px;
+}
+.shoot-calendar {
+  border: 1px solid var(--rule);
+  background: #1a1b1e;
+  border-radius: 18px;
+  padding: clamp(10px, 2vw, 24px);
+}
+.shoot-calendar > div {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  text-align: center;
+  gap: 4px;
+  margin-top: 20px;
+}
+.shoot-calendar small {
+  color: var(--muted);
+  padding-bottom: 10px;
+}
+.shoot-calendar > div button {
+  position: relative;
+  height: clamp(38px, 4vw, 58px);
+  border-radius: 10px;
+  font-size: 14px;
+}
+.shoot-calendar .planned {
+  background: #edbb761b;
+  color: var(--gold);
+}
+.shoot-calendar .planned::after {
+  content: "";
+  position: absolute;
+  bottom: 4px;
+  left: calc(50% - 2px);
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.shoot-calendar > div button[aria-pressed="true"] {
+  background: var(--gold);
+  color: #181818;
+}
+.calendar-today {
+  margin-top: 12px;
+  padding: 8px;
+}
+.schedule-layout h3 {
+  margin: 30px 0 14px;
+  font-size: 18px;
+  font-weight: 550;
+}
+.day-info {
+  margin-top: 12px;
+  display: grid;
+  gap: 8px;
+}
+.shoot-day {
+  width: 100%;
+  padding: 16px 0;
+  border-top: 1px solid var(--rule);
+  font-size: 14px;
+}
+.shoot-day[aria-pressed="true"] {
+  color: var(--gold);
+}
+.call-sheet {
+  background: #faf8f2;
+  color: #242322;
+  max-width: 900px;
+  margin: auto;
+  padding: clamp(20px, 5vw, 70px);
+  border-radius: 8px;
+}
+.call-sheet header {
+  border-bottom: 2px solid;
+  padding-bottom: 18px;
+}
+.call-sheet h3 {
+  font-weight: 650;
+  letter-spacing: 0.09em;
+  font-size: 12px;
+  text-transform: uppercase;
+  margin: 24px 0 8px;
+  break-after: avoid;
+}
+.call-sheet section p {
+  white-space: pre-wrap;
+  padding: 8px 0;
+  border-bottom: 1px solid #17171722;
+  break-inside: avoid;
+}
+.shoot-metrics {
+  align-items: stretch;
+  margin: 24px 0 40px;
+  gap: 1px;
+  background: var(--rule);
+}
+.shoot-metrics > * {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  flex: 1;
+  background: #191b1d;
+  padding: clamp(14px, 2vw, 30px);
+  font-size: 14px;
+}
+.shoot-metrics strong {
+  font:
+    clamp(22px, 2.5vw, 36px)/1.2 "DM Serif Display",
+    serif;
+  color: #fff8ec;
+}
+.shoot-metrics progress {
+  width: 100%;
+  height: 6px;
+  margin-top: 9px;
+  accent-color: var(--gold);
+}
+.progress-line {
+  padding: 16px 0;
+  border-top: 1px solid var(--rule);
+  gap: 20px;
+}
+.progress-line button {
+  flex: 1;
+  text-align: left;
+  font-weight: 530;
+}
+.progress-line a {
+  display: block;
+  font-size: 14px;
+}
+@media (max-width: 760px) {
+  .production-nav {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    font-size: 13px;
+    gap: 0;
+    text-align: center;
+  }
+  .production-nav:has(a:nth-child(7)) a:last-child {
+    grid-column: 1/-1;
+    background: #ffffff06;
+    border-radius: 8px;
+  }
+  .schedule-layout,
+  .shot-grid[data-view="shots"] .shot-copy {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .shoot-metrics,
+  .progress-line {
+    flex-direction: column;
+  }
+  .progress-line {
+    align-items: stretch;
+    gap: 10px;
+  }
+  .production .shoot-controls {
+    gap: 6px;
+  }
+  .production .shoot-controls > * {
+    padding-inline: 10px;
+  }
+}
+@media print {
+  body:has(.call-sheet),
+  body:has(.call-sheet) :is(#root, .workspace, .shell, .content, .production) {
+    background: white !important;
+    color: black !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    min-height: 0 !important;
+  }
+  body:has(.call-sheet)
+    :is(
+      .hub-header,
+      .page-tools,
+      .production-nav,
+      .production > :not(.call-sheet)
+    ) {
+    display: none !important;
+  }
+  .call-sheet {
+    background: white;
+    max-width: none;
+    padding: 0.7in;
+    font-size: 11pt;
+  }
+}

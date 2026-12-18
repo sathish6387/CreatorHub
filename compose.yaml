@@ -1,0 +1,30 @@
+services:
+  app:
+    image: ${CREATORHUB_IMAGE:-creatorhub:phase5}
+    build: .
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 35s
+    shm_size: 512mb
+    environment:
+      PUBLIC_ORIGIN: https://${DOMAIN:?Set DOMAIN}
+      TRUST_PROXY_HOPS: "1"
+      MONGODB_URI: ${MONGODB_URI:?Set MONGODB_URI}
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - proxy_config:/config
+volumes:
+  certificates:
+  proxy_config:

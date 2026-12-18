@@ -1,0 +1,10 @@
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.archive
+backups/
+tmp/
+release/
+client/.covers/

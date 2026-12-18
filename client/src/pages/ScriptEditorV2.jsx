@@ -1,0 +1,585 @@
+import { loadScenes, renumber, moveScene, cast, newScene } from "../store";
+import { paginate, downloadPdf } from "./pagination";
+import { createPortal } from "react-dom";
+import {
+  FiArrowUp,
+  FiArrowDown,
+  FiRotateCcw,
+  FiRotateCw,
+  FiMaximize,
+  FiMinimize,
+  FiPrinter,
+  FiDownload,
+  FiHelpCircle,
+} from "react-icons/fi";
+import { findProject, script, record } from "../store";
+import {
+  useImperativeHandle,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  FiArrowLeft,
+  FiCheck,
+  FiLoader,
+  FiPlus,
+  FiSave,
+  FiTrash2,
+  FiX,
+} from "react-icons/fi";
+import {
+  useBlocker,
+  useLocation,
+  useNavigate,
+  useParams,
+} from "react-router-dom";
+
+const screenplayTypes = [
+  "action",
+  "character",
+  "dialogue",
+  "parenthetical",
+  "transition",
+];
+
+const wordsIn = (scenes) =>
+  scenes.reduce((total, scene) => {
+    const text = [
+      scene.heading,
+      ...(scene.blocks || []).map((block) => block.content),
+    ]
+      .join(" ")
+      .trim();
+    return total + (text ? text.split(/\s+/).length : 0);
+  }, 0);
+
+function ScriptEditorV2({ ref, shared = false }) {
+  const navigate = useNavigate();
+  const { id } = useParams();
+  const { state } = useLocation();
+  const [project] = useState(
+    () => findProject(id) || state?.project || { id, name: "Project Script" },
+  );
+  const [scenes, setScenes] = useState(() => loadScenes(project));
+  const [activeSceneId, setActiveSceneId] = useState(() => {
+    const selected = state?.sceneId || script(id).activeSceneId;
+    return scenes.find((s) => s.id === selected)?.id || scenes[0].id;
+  });
+  const [saveState, setSaveState] = useState("saved");
+  const [dirty, setDirty] = useState(false);
+  const timer = useRef(null);
+  const textareaRefs = useRef({});
+  const previous = useRef(scenes);
+  const activeScene =
+    scenes.find((scene) => scene.id === activeSceneId) || scenes[0];
+  const wordCount = useMemo(() => wordsIn(scenes), [scenes]);
+
+  const revision = useRef(0);
+  const pending = useRef(Promise.resolve());
+  const [error, setError] = useState("");
+  const save = useCallback(
+    (nextScenes = scenes, nextId = activeSceneId) => {
+      const snapshot = revision.current;
+      setSaveState("saving");
+      const task = pending.current.then(async () => {
+        try {
+          await record(id, nextScenes, nextId, previous.current);
+          previous.current = nextScenes;
+          if (snapshot !== revision.current) return false;
+          setDirty(false);
+          setSaveState("saved");
+          setError("");
+          return true;
+        } catch (e) {
+          setError(e.message);
+          setSaveState("failed");
+          return false;
+        }
+      });
+      pending.current = task;
+      return task;
+    },
+    [id, scenes, activeSceneId],
+  );
+  useImperativeHandle(ref, () => ({ flush: () => (dirty ? save() : true) }), [
+    dirty,
+    save,
+  ]);
+  const blocker = useBlocker(dirty);
+  useEffect(() => {
+    if (blocker.state !== "blocked") return;
+    if (!dirty) {
+      blocker.proceed();
+      return;
+    }
+    let cancelled = false;
+    async function leave() {
+      const saved = await save();
+      // A successful write clears dirty. Only the clean render resumes navigation.
+      if (cancelled || saved) return;
+      if (window.confirm("Your changes have not been saved. Leave anyway?"))
+        blocker.proceed();
+      else blocker.reset();
+    }
+    leave();
+    return () => {
+      cancelled = true;
+    };
+  }, [blocker, save, dirty]);
+  useEffect(() => {
+    if (!dirty) return undefined;
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => save(scenes, activeSceneId), 900);
+    return () => window.clearTimeout(timer.current);
+  }, [activeSceneId, dirty, save, scenes]);
+
+  useEffect(() => {
+    const warn = (event) => {
+      if (dirty) {
+        event.preventDefault();
+        event.returnValue = "You have unsaved script changes.";
+      }
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+    };
+  }, [dirty, save]);
+
+  const undoStack = useRef([]),
+    redoStack = useRef([]),
+    lastEdit = useRef({});
+  const [focus, setFocus] = useState(false),
+    [help, setHelp] = useState(false),
+    [exporting, setExporting] = useState(false);
+  const [suggest, setSuggest] = useState(null);
+  const drag = useRef(null);
+  const pages = useMemo(() => paginate(scenes), [scenes]);
+  const names = useMemo(() => [...new Set(scenes.flatMap(cast))], [scenes]);
+  const updateScenes = (updater, key) => {
+    const next = typeof updater === "function" ? updater(scenes) : updater;
+    if (next === scenes) return;
+    if (!key || key !== lastEdit.current.key) {
+      undoStack.current.push({ scenes, activeSceneId });
+      if (undoStack.current.length > 120) undoStack.current.shift();
+    }
+    clearTimeout(lastEdit.current.timer);
+    lastEdit.current = {
+      key,
+      timer: setTimeout(() => {
+        lastEdit.current = {};
+      }, 650),
+    };
+    redoStack.current = [];
+    revision.current++;
+    setScenes(renumber(next));
+    setDirty(true);
+    setSaveState("saving");
+  };
+  function travel(back) {
+    const stack = back ? undoStack : redoStack;
+    const item = stack.current.pop();
+    if (!item) return;
+    const opposite = back ? redoStack : undoStack;
+    opposite.current.push({ scenes, activeSceneId });
+    revision.current++;
+    clearTimeout(lastEdit.current.timer);
+    lastEdit.current = {};
+    setScenes(item.scenes);
+    setActiveSceneId(item.activeSceneId);
+    setDirty(true);
+    setSaveState("saving");
+  }
+  const updateScene = (field, value) =>
+    updateScenes(
+      (current) =>
+        current.map((scene) =>
+          scene.id === activeSceneId ? { ...scene, [field]: value } : scene,
+        ),
+      "heading" + activeSceneId,
+    );
+  const updateBlock = (blockId, field, value) =>
+    updateScenes(
+      (current) =>
+        current.map((scene) =>
+          scene.id === activeSceneId
+            ? {
+                ...scene,
+                blocks: scene.blocks.map((block) =>
+                  block.id === blockId ? { ...block, [field]: value } : block,
+                ),
+              }
+            : scene,
+        ),
+      blockId + field,
+    );
+  function addBlock(type = "action", after) {
+    const block = { id: crypto.randomUUID(), type, content: "" };
+    const blocks = activeScene.blocks.slice();
+    blocks.splice(
+      after ? blocks.findIndex((b) => b.id === after) + 1 : blocks.length,
+      0,
+      block,
+    );
+    updateScenes(scenes.map((s) => (s === activeScene ? { ...s, blocks } : s)));
+    setTimeout(() => textareaRefs.current[block.id]?.focus(), 0);
+  }
+  function addScene() {
+    const scene = newScene();
+    updateScenes([...scenes, scene]);
+    setActiveSceneId(scene.id);
+  }
+  function deleteScene() {
+    if (
+      scenes.length === 1 ||
+      !window.confirm("Delete the scene and its production notes?")
+    )
+      return;
+    const next = scenes.filter((s) => s !== activeScene);
+    updateScenes(next);
+    setActiveSceneId(next[0].id);
+  }
+  useEffect(() => {
+    function key(e) {
+      if (e.key === "Escape") {
+        setHelp(false);
+        setFocus(false);
+        setSuggest(null);
+        return;
+      }
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (!["s", "z", "y", "1", "2", "3", "4", "5"].includes(k)) return;
+      e.preventDefault();
+      if (k === "s") save();
+      else if (k === "z" || k === "y") travel(k === "z" && !e.shiftKey);
+      else addBlock(screenplayTypes[Number(k) - 1]);
+    }
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
+  async function exportDraft() {
+    setExporting(true);
+    try {
+      await downloadPdf(pages, project.name);
+    } catch (e) {
+      window.alert(e.message);
+    } finally {
+      setExporting(false);
+    }
+  }
+  const leave = () => navigate(`/projects/${id}`);
+  const saveLabel =
+    saveState === "saving"
+      ? "Saving"
+      : saveState === "failed"
+        ? "Save failed"
+        : "Saved";
+
+  return (
+    <div
+      className={
+        "editor writer flex-1 min-h-0 flex flex-col " + (focus ? "zen" : "")
+      }
+    >
+      <header className="h-16 bg-white border-b border-[#E8E2D8] flex items-center justify-between px-4 sm:px-6 shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            onClick={leave}
+            className="w-9 h-9 rounded-lg hover:bg-[#F8F6F1] flex items-center justify-center text-[#6B6B6B]"
+            aria-label="Back to project"
+          >
+            <FiArrowLeft size={19} />
+          </button>
+          <div className="min-w-0">
+            <h1 className="font-semibold truncate">{project.name}</h1>
+            <button
+              className="text-xs text-amber-200"
+              onClick={() => navigate(shared ? "/" : "/script")}
+            >
+              {shared ? "Project feedback" : "Switch project"}
+            </button>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <span
+            className={`flex items-center gap-1 text-xs mr-2 ${saveState === "failed" ? "text-red-500" : "text-[#8A8175]"}`}
+          >
+            {saveState === "saving" && <FiLoader className="animate-spin" />}
+            {saveState === "saved" && <FiCheck />}
+            {saveState === "failed" && <FiX />}
+            {saveLabel}
+          </span>
+          <span className="hidden md:block text-xs text-[#8A8175] mr-2">
+            {wordCount} words
+          </span>
+          <button
+            onClick={() => save()}
+            className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[#B87518] text-white text-sm hover:bg-[#9E620F]"
+          >
+            <FiSave size={16} /> Save
+          </button>
+        </div>
+      </header>
+      {error && (
+        <p role="alert" className="saveError">
+          {error}
+        </p>
+      )}
+      <div className="draft-tools">
+        <button title="Undo" aria-label="Undo" onClick={() => travel(true)}>
+          <FiRotateCcw />
+        </button>
+        <button title="Redo" aria-label="Redo" onClick={() => travel(false)}>
+          <FiRotateCw />
+        </button>
+        <span title="Estimated at one minute per formatted page">
+          {pages.length} {pages.length === 1 ? "page" : "pages"} · ~
+          {pages.length} min
+        </span>
+        <button
+          aria-label="Keyboard shortcuts"
+          title="Keyboard shortcuts"
+          onClick={() => setHelp(!help)}
+        >
+          <FiHelpCircle />
+        </button>
+        <button
+          aria-label="Print"
+          title="Print screenplay"
+          onClick={() => window.print()}
+        >
+          <FiPrinter />
+        </button>
+        <button onClick={exportDraft} disabled={exporting} title="Download PDF">
+          <FiDownload />
+          {exporting ? "…" : "PDF"}
+        </button>
+        <button
+          title="Focus mode"
+          aria-label="Focus mode"
+          aria-pressed={focus}
+          onClick={() => setFocus(!focus)}
+        >
+          {focus ? <FiMinimize /> : <FiMaximize />}
+        </button>
+      </div>
+      {help && (
+        <div className="keys">
+          Ctrl or Cmd + S saves · Z undoes · Shift + Z redoes · 1–5 add elements
+          in toolbar order · Enter adds the next element · Shift + Enter inserts
+          a line · Esc exits focus
+        </div>
+      )}
+      <div className="draft-body">
+        <aside className="outline-list">
+          <div className="outline-head">
+            <b>Scenes · {scenes.length}</b>
+            <button aria-label="Add scene" onClick={addScene}>
+              <FiPlus />
+            </button>
+          </div>
+          {scenes.map((s, i) => (
+            <div
+              key={s.id}
+              draggable
+              onDragStart={(e) => {
+                drag.current = i;
+                e.dataTransfer.setData("text/plain", s.id);
+              }}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (drag.current !== null)
+                  updateScenes(moveScene(scenes, drag.current, i));
+              }}
+              onDragEnd={() => (drag.current = null)}
+              className={s === activeScene ? "chosen" : ""}
+            >
+              <button onClick={() => setActiveSceneId(s.id)}>
+                {s.title}
+                <small className="truncate">{s.heading || "Untitled"}</small>
+              </button>
+              <button
+                aria-label={"Move " + s.title + " up"}
+                disabled={!i}
+                onClick={() => updateScenes(moveScene(scenes, i, i - 1))}
+              >
+                <FiArrowUp />
+              </button>
+              <button
+                aria-label={"Move " + s.title + " down"}
+                disabled={i === scenes.length - 1}
+                onClick={() => updateScenes(moveScene(scenes, i, i + 1))}
+              >
+                <FiArrowDown />
+              </button>
+            </div>
+          ))}
+          <button
+            className="cut-scene"
+            aria-label="Delete scene"
+            onClick={deleteScene}
+            disabled={scenes.length === 1}
+          >
+            <FiTrash2 /> Delete scene
+          </button>
+        </aside>
+        <main key={activeSceneId} className="writing-area">
+          <div className="elements">
+            {screenplayTypes.map((type) => (
+              <button key={type} onClick={() => addBlock(type)}>
+                + {type}
+              </button>
+            ))}
+          </div>
+          <article className="sheet">
+            <div className="slug">
+              <b>{scenes.indexOf(activeScene) + 1}</b>
+              <textarea
+                rows={1}
+                aria-label="Scene heading"
+                value={activeScene.heading}
+                placeholder="INT. LOCATION - TIME"
+                onChange={(e) => updateScene("heading", e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    if (activeScene.blocks.length)
+                      textareaRefs.current[activeScene.blocks[0].id]?.focus();
+                    else addBlock();
+                  }
+                }}
+              />
+            </div>
+            {activeScene.blocks.map((block) => {
+              const matches = names
+                .filter(
+                  (n) =>
+                    n !== block.content.toUpperCase() &&
+                    n.startsWith(block.content.toUpperCase()),
+                )
+                .slice(0, 6);
+              const show =
+                block.type === "character" &&
+                suggest === block.id &&
+                matches.length > 0;
+              return (
+                <div key={block.id} className={"element " + block.type}>
+                  <select
+                    aria-label="Element type"
+                    value={block.type}
+                    onChange={(e) =>
+                      updateBlock(block.id, "type", e.target.value)
+                    }
+                  >
+                    {screenplayTypes.map((t) => (
+                      <option key={t}>{t}</option>
+                    ))}
+                  </select>
+                  <textarea
+                    rows={1}
+                    aria-label={block.type}
+                    ref={(el) => {
+                      textareaRefs.current[block.id] = el;
+                    }}
+                    value={block.content}
+                    placeholder={"Enter " + block.type + "…"}
+                    onFocus={() => setSuggest(block.id)}
+                    onBlur={() => setSuggest(null)}
+                    onChange={(e) => {
+                      setSuggest(block.id);
+                      updateBlock(block.id, "content", e.target.value);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing) return;
+                      if (show && e.key === "Tab" && !e.shiftKey) {
+                        e.preventDefault();
+                        updateBlock(block.id, "content", matches[0]);
+                        setSuggest(null);
+                      }
+                      if (e.key === "Enter" && !e.shiftKey) {
+                        e.preventDefault();
+                        addBlock(
+                          ["character", "parenthetical"].includes(block.type)
+                            ? "dialogue"
+                            : "action",
+                          block.id,
+                        );
+                      }
+                    }}
+                  />
+                  {show && (
+                    <div className="suggestions">
+                      {matches.map((n) => (
+                        <button
+                          key={n}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            updateBlock(block.id, "content", n);
+                            setSuggest(null);
+                          }}
+                        >
+                          {n}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <button
+                    className="cut"
+                    aria-label="Delete element"
+                    onClick={() =>
+                      updateScenes(
+                        scenes.map((s) =>
+                          s === activeScene
+                            ? {
+                                ...s,
+                                blocks: s.blocks.filter((b) => b !== block),
+                              }
+                            : s,
+                        ),
+                      )
+                    }
+                  >
+                    <FiTrash2 />
+                  </button>
+                </div>
+              );
+            })}
+            {!activeScene.blocks.length && (
+              <button onClick={() => addBlock()}>+ Add action</button>
+            )}
+          </article>
+        </main>
+      </div>
+      {createPortal(
+        <div className="printed">
+          {pages.map((rows, i) => (
+            <section key={i}>
+              {i > 0 && (
+                <div style={{ left: "7.15in", top: ".5in" }}>{i + 1}.</div>
+              )}
+              {rows.map((r, j) => (
+                <div
+                  key={j}
+                  style={{
+                    left: r.x / 10 + "in",
+                    top: 1 + j / 6 + "in",
+                    fontWeight: r.bold ? 700 : 400,
+                  }}
+                >
+                  {r.text}
+                </div>
+              ))}
+            </section>
+          ))}
+        </div>,
+        document.body,
+      )}
+    </div>
+  );
+}
+export default ScriptEditorV2;
