@@ -1,4 +1,4 @@
-import { exportPdf } from "./pdf.mjs";
+import { exportPdf, pdfSettings } from "./pdf.mjs";
 import { installTeam, sharedProfile } from "./team.mjs";
 import express from "express";
 import helmet from "helmet";
@@ -204,6 +204,7 @@ const budget = z
       new Set(b.expenses.map((e) => e.id)).size === b.expenses.length,
   );
 const fields = {
+  pdf: pdfSettings,
   budget,
   prep,
   projects: z
@@ -214,7 +215,7 @@ const fields = {
   scenes: plan,
 };
 const keyPattern =
-  /^(projects|stars|(script|prep|budget):[1-9]\d{0,15}|scenes:([1-9]\d{0,15}|all))$/;
+  /^(projects|stars|(script|prep|budget|pdf):[1-9]\d{0,15}|scenes:([1-9]\d{0,15}|all))$/;
 function validate(key, value) {
   z.string().regex(keyPattern).parse(key);
   // Old browser exports used bundled cover paths.
@@ -427,7 +428,34 @@ export async function makeApp(db, config = settings(process.env)) {
       .toArray();
     res.json(entries);
   });
-  api.post("/pdf", rateLimit({ windowMs: 60000, limit: 10 }), exportPdf);
+  api.post(
+    "/pdf",
+    rateLimit({ windowMs: 60000, limit: 10 }),
+    async (req, res) => {
+      if (req.body?.cover) {
+        const id = pid.parse(req.body.projectId);
+        if (req.access && req.access.projectId !== id)
+          return fail(res, 403, "Project unavailable.");
+        const owner = await users.findOne(
+          {
+            _id: req.owner,
+            ...req.permission,
+            $or: [
+              { "data.projects.id": id },
+              { ["data.script:" + id]: { $exists: true } },
+              { ["data.scenes:" + id]: { $exists: true } },
+            ],
+          },
+          { projection: { "data.projects.id": 1, "data.projects.name": 1 } },
+        );
+        if (!owner) return fail(res, 404, "Project unavailable.");
+        const project = owner.data?.projects?.find((p) => p.id === id);
+        // Legacy scripts can predate the project library.
+        if (project) req.body.cover.title = project.name;
+      }
+      return exportPdf(req, res);
+    },
+  );
   api.delete("/projects/:id", async (req, res) => {
     const projectId = z.coerce.number().int().positive().parse(req.params.id);
     const { version, account } = z
@@ -459,6 +487,7 @@ export async function makeApp(db, config = settings(process.env)) {
           [scenes]: "",
           ["data.prep:" + projectId]: "",
           ["data.budget:" + projectId]: "",
+          ["data.pdf:" + projectId]: "",
           ["versions." + projectId]: "",
         },
         $inc: { version: 1 },
@@ -495,7 +524,11 @@ export async function makeApp(db, config = settings(process.env)) {
         409,
         "Workspace changed elsewhere. Copy unsaved edits and reload.",
       );
-    if (key.startsWith("prep:") || key.startsWith("budget:")) {
+    if (
+      key.startsWith("prep:") ||
+      key.startsWith("budget:") ||
+      key.startsWith("pdf:")
+    ) {
       const projectId = Number(key.split(":")[1]);
       if (
         !existing.data.projects?.some((p) => p.id === projectId) &&

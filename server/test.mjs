@@ -129,6 +129,7 @@ test("sharing isolates projects, protects contacts and enforces role changes and
     value: { ...script, reason: "New cut" },
   };
   assert.equal((await shared("workspace/script:11", save, "PUT")).status, 403);
+  assert.equal((await shared("workspace/pdf:11", save, "PUT")).status, 403);
   assert.equal((await shared("projects/11/drafts")).status, 403);
   assert.equal(
     (await shared(notes, { sceneId: "s", body: "Keep this shot" })).status,
@@ -163,6 +164,7 @@ test("sharing isolates projects, protects contacts and enforces role changes and
     403,
   );
   assert.equal((await shared("workspace/script:12", save, "PUT")).status, 403);
+  assert.equal((await shared("workspace/pdf:12", save, "PUT")).status, 403);
   assert.equal((await shared(team, invite)).status, 403);
   assert.equal((await shared("projects/11", save, "DELETE")).status, 403);
   assert.equal((await shared("workspace/script:11", save, "PUT")).status, 200);
@@ -503,6 +505,63 @@ test("competing saves publish one revision and preserve prior drafts", async (t)
     200,
   );
   assert.equal(await db.collection("drafts").countDocuments(), 0);
+});
+
+test("PDF settings follow the project, exclude its title and are removed on deletion", async (t) => {
+  const { request } = await setup(t);
+  const login = await request("auth/register", {
+    name: "Director",
+    email: "cover@example.com",
+    password: randomUUID(),
+    data: { projects: [film(1, "One"), film(2, "Two")] },
+  });
+  const cookie = login.headers.get("set-cookie").split(";")[0];
+  const account = (await login.json()).user.id;
+  const cover = {
+    writer: "Writer",
+    director: "A",
+    genre: "Drama",
+    production: "Unit",
+    date: "2026-12-18",
+    draft: "V1",
+  };
+  const watermark = {
+    enabled: false,
+    text: "Personal copy",
+    size: 18,
+    color: "#224488",
+    opacity: 55,
+    type: "text",
+    logo: null,
+    tint: false,
+  };
+  const put = (id, version, writer) =>
+    request(
+      "workspace/pdf:" + id,
+      {
+        account,
+        version,
+        value: { cover: { ...cover, writer, title: "Override" }, watermark },
+      },
+      cookie,
+      "PUT",
+    );
+  assert.equal((await put(3, 0, "Missing")).status, 404);
+  assert.equal((await put(1, 0, "Writer")).status, 200);
+  assert.equal((await put(2, 1, "Other")).status, 200);
+  const read = async () =>
+    (await (await request("workspace", undefined, cookie, "GET")).json()).data;
+  const data = await read();
+  assert.deepEqual(data["pdf:1"], { cover, watermark });
+  assert.equal(data["pdf:2"].cover.writer, "Other");
+  assert.equal(
+    (await request("projects/1", { account, version: 2 }, cookie, "DELETE"))
+      .status,
+    200,
+  );
+  const remaining = await read();
+  assert.equal(remaining["pdf:1"], undefined);
+  assert.deepEqual(remaining["pdf:2"], data["pdf:2"]);
 });
 
 test("PDF export requires login and rejects invalid page layouts", async (t) => {
@@ -917,6 +976,9 @@ test(
         () => document.querySelector("dialog canvas")?.width > 300,
       );
     };
+    const title = dialog.getByLabel("Project title");
+    assert.equal(await title.inputValue(), "First draft");
+    assert.equal(await title.isEditable(), false);
     await dialog.getByLabel("Written by").fill("Mira");
     await dialog.getByLabel("Directed by").fill("Director");
     await dialog.getByLabel("Production name").fill("Test Studio");
@@ -945,6 +1007,18 @@ test(
     assert.deepEqual(await readFile(await pdf.path()), expectedPdf);
     checkPdf(expectedPdf, 2);
     if (process.env.NAV_PREVIEW) await pdf.saveAs("../tmp/pdfs/check.pdf");
+    await page.reload();
+    await page.getByTitle("Download PDF").click();
+    assert.equal(await title.inputValue(), "First draft");
+    assert.equal(
+      await dialog.getByLabel("Draft version").inputValue(),
+      "Revision 2",
+    );
+    assert.equal(
+      await dialog.getByLabel("Watermark text").inputValue(),
+      "Private copy",
+    );
+    await exportButton("Cancel").click();
     const extended = Array.from(
       { length: 95 },
       (_, i) => "I remember that day. Line " + (i + 1),
@@ -974,6 +1048,10 @@ test(
     const longPdf = await second;
     checkPdf(await readFile(await longPdf.path()), 1 + (await printed.count()));
     if (process.env.NAV_PREVIEW) await longPdf.saveAs("../tmp/pdfs/long.pdf");
+    await page.reload();
+    await page.getByTitle("Download PDF").click();
+    await dialog.getByAltText("Selected logo").waitFor();
+    await exportButton("Cancel").click();
     await field("dialogue").fill("We missed it.");
     await page.keyboard.press("Control+s");
     await page.getByText("Saved", { exact: true }).waitFor();

@@ -88,6 +88,16 @@
   margin-bottom: 14px;
   color: var(--gold);
 }
+.script-export .export-note {
+  margin: -6px 0 14px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.script-export .export-fields input[readonly] {
+  background: #222327;
+  color: #bfc0c5;
+  cursor: default;
+}
 .script-export .export-fields {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

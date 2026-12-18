@@ -96,6 +96,7 @@ export function deleteProject(id) {
     delete data["scenes:" + id];
     delete data["prep:" + id];
     delete data["budget:" + id];
+    delete data["pdf:" + id];
   });
 }
 function commit(path, method, value, apply) {

@@ -11,6 +11,7 @@ import {
   FiZoomOut,
 } from "react-icons/fi";
 import { generatePdf, savePdf } from "./pagination";
+import { getData, write } from "../api";
 import "./script-export.css";
 
 const fields = {
@@ -36,12 +37,17 @@ async function readLogo(file) {
   canvas.height = Math.max(1, Math.round(image.height * ratio));
   canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
   image.close();
-  return canvas;
+  return canvas.toDataURL();
 }
 
-function logoData(original, tint) {
-  if (!tint) return original.toDataURL();
-  const canvas = original.cloneNode();
+async function logoData(src, tint) {
+  if (!tint) return src;
+  const original = new Image();
+  original.src = src;
+  await original.decode();
+  const canvas = document.createElement("canvas");
+  canvas.width = original.naturalWidth;
+  canvas.height = original.naturalHeight;
   const ctx = canvas.getContext("2d");
   ctx.drawImage(original, 0, 0);
   const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height);
@@ -89,29 +95,35 @@ function Preview({ pdf, number, onError }) {
 }
 
 export default function ScriptExport({ open, close, project, pages }) {
+  const key = "pdf:" + project.id;
+  const saved = getData(key, null);
+  const mark = saved?.watermark;
   const modal = useRef(null),
     loading = useRef(null),
     abort = useRef(null);
-  const [cover, setCover] = useState(() => ({
-    title: project.name,
-    writer: "",
-    director: "",
-    genre: project.genre || "",
-    production: "",
-    draft: "First draft",
-    date: new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
-      .toISOString()
-      .slice(0, 10),
-  }));
-  const [enabled, toggle] = useState(false),
-    [type, setType] = useState("text"),
-    [text, setText] = useState("Confidential");
+  const [details, setDetails] = useState(
+    () =>
+      saved?.cover ?? {
+        writer: "",
+        director: "",
+        genre: project.genre || "",
+        production: "",
+        draft: "First draft",
+        date: new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
+          .toISOString()
+          .slice(0, 10),
+      },
+  );
+  const cover = { ...details, title: project.name };
+  const [enabled, toggle] = useState(mark?.enabled ?? false),
+    [type, setType] = useState(mark?.type ?? "text"),
+    [text, setText] = useState(mark?.text ?? "Confidential");
   const [zoomed, setZoomed] = useState(false);
-  const [color, setColor] = useState("#454545"),
-    [size, setSize] = useState(14),
-    [opacity, setOpacity] = useState(40);
-  const [logo, setLogo] = useState(null),
-    [tint, setTint] = useState(false);
+  const [color, setColor] = useState(mark?.color ?? "#454545"),
+    [size, setSize] = useState(mark?.size ?? 14),
+    [opacity, setOpacity] = useState(mark?.opacity ?? 40);
+  const [logo, setLogo] = useState(mark?.logo ?? null),
+    [tint, setTint] = useState(mark?.tint ?? false);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [preview, setPreview] = useState(null),
@@ -145,7 +157,6 @@ export default function ScriptExport({ open, close, project, pages }) {
     if (!file) return;
     e.target.value = "";
     setBusy(true);
-    setLogo(null);
     setError("");
     try {
       setLogo(await readLogo(file));
@@ -158,8 +169,6 @@ export default function ScriptExport({ open, close, project, pages }) {
   async function generate(e) {
     e.preventDefault();
     if (busy) return;
-    if (!cover.title.trim() || cover.title.length > 120)
-      return setError("Enter a project title of up to 120 characters.");
     if (enabled && (type === "text" ? !text.trim() : !logo))
       return setError(
         type === "text" ? "Enter watermark text." : "Upload a watermark logo.",
@@ -169,6 +178,13 @@ export default function ScriptExport({ open, close, project, pages }) {
     setError("");
     setBusy(true);
     try {
+      const settings = {
+        cover: details,
+        watermark: { size, color, opacity, enabled, type, text, logo, tint },
+      };
+      if (JSON.stringify(settings) !== JSON.stringify(saved))
+        await write(key, settings);
+      if (controller.signal.aborted) return;
       const watermark = enabled
         ? {
             type,
@@ -177,11 +193,14 @@ export default function ScriptExport({ open, close, project, pages }) {
             opacity,
             ...(type === "text"
               ? { text }
-              : { logo: logoData(logo, tint ? color : null) }),
+              : { logo: await logoData(logo, tint ? color : null) }),
           }
         : undefined;
       const [blob, reader, worker] = await Promise.all([
-        generatePdf({ cover, pages, watermark }, controller.signal),
+        generatePdf(
+          { projectId: Number(project.id), cover, pages, watermark },
+          controller.signal,
+        ),
         import("pdfjs-dist"),
         import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
       ]);
@@ -264,17 +283,20 @@ export default function ScriptExport({ open, close, project, pages }) {
         <form id="export-form" onSubmit={generate}>
           <fieldset disabled={busy}>
             <legend>Cover page</legend>
+            <p className="export-note">
+              Previewing saves these settings for this project.
+            </p>
             <div className="export-fields">
               {Object.entries(fields).map(([key, label]) => (
                 <label key={key}>
                   {label}
                   <input
                     type={key === "date" ? "date" : "text"}
-                    required={key === "title"}
+                    readOnly={key === "title"}
                     maxLength={120}
                     value={cover[key]}
                     onChange={(e) =>
-                      setCover({ ...cover, [key]: e.target.value })
+                      setDetails({ ...details, [key]: e.target.value })
                     }
                   />
                 </label>
@@ -323,7 +345,7 @@ export default function ScriptExport({ open, close, project, pages }) {
                 ) : (
                   <label className="logo-file">
                     {logo ? (
-                      <img alt="Selected logo" src={logo.toDataURL()} />
+                      <img alt="Selected logo" src={logo} />
                     ) : (
                       <FiUpload />
                     )}

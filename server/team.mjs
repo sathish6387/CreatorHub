@@ -33,6 +33,7 @@ export async function installTeam(api, users) {
     const base = "/projects/" + id;
     const editor = access.role === "editor";
     const permitted =
+      (editor && req.method === "POST" && req.path === "/pdf") ||
       (req.method === "GET" && req.path === "/workspace") ||
       (req.path === base + "/notes" &&
         ["GET", "POST", "PATCH", "DELETE"].includes(req.method)) ||
@@ -42,9 +43,11 @@ export async function installTeam(api, users) {
           req.path.startsWith(base + "/drafts/"))) ||
       (editor &&
         req.method === "PUT" &&
-        ["/workspace/script:" + id, "/workspace/prep:" + id].includes(
-          req.path,
-        ));
+        [
+          "/workspace/script:" + id,
+          "/workspace/prep:" + id,
+          "/workspace/pdf:" + id,
+        ].includes(req.path));
     if (!permitted) return denied(res);
     req.access = access;
     req.owner = user._id;
@@ -266,7 +269,7 @@ export function sharedProfile(req, owner) {
   const data = { projects: [project] };
   const screenplay = owner.data["script:" + id];
   if (role === "editor") {
-    for (const type of ["script", "prep", "scenes"])
+    for (const type of ["script", "prep", "scenes", "pdf"])
       data[type + ":" + id] = owner.data[type + ":" + id];
   } else if (screenplay) {
     data["script:" + id] = {

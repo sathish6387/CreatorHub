@@ -1,3 +1,4 @@
+import { sharedBase } from "../api.js";
 const widths = {
   action: 60,
   character: 35,
@@ -94,7 +95,13 @@ export function paginate(scenes) {
 export async function generatePdf(options, signal) {
   const response = await fetch("/api/pdf", {
     method: "POST",
-    headers: { "Content-Type": "application/json", "X-CreatorHub": "1" },
+    headers: {
+      "Content-Type": "application/json",
+      "X-CreatorHub": "1",
+      ...(sharedBase && options.cover
+        ? { "X-Project-Access": sharedBase.slice(8) }
+        : {}),
+    },
     body: JSON.stringify(options),
     signal,
   });

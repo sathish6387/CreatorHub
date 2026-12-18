@@ -12,7 +12,7 @@ const lines = z
 const pages = z.array(lines).min(1).max(500);
 const field = z.string().trim().max(120);
 const coverSchema = z.object({
-  title: field.min(1),
+  title: z.string().trim().min(1),
   writer: field,
   director: field,
   genre: field,
@@ -25,15 +25,31 @@ const style = {
   color: z.string().regex(/^#[\da-f]{6}$/i),
   opacity: z.number().int().min(5).max(100),
 };
+const logoSchema = z
+  .string()
+  .max(600000)
+  .regex(/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]+=*$/);
+export const pdfSettings = z.object({
+  cover: coverSchema.omit({ title: true }),
+  watermark: z
+    .object({
+      ...style,
+      enabled: z.boolean(),
+      type: z.enum(["text", "logo"]),
+      text: z.string().max(48),
+      logo: logoSchema.nullable(),
+      tint: z.boolean(),
+    })
+    .refine(
+      (m) => !m.enabled || (m.type === "text" ? !!m.text.trim() : !!m.logo),
+    ),
+});
 const watermarkSchema = z.discriminatedUnion("type", [
   z.object({ ...style, type: z.literal("text"), text: field.min(1).max(48) }),
   z.object({
     ...style,
     type: z.literal("logo"),
-    logo: z
-      .string()
-      .max(600000)
-      .regex(/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]+=*$/),
+    logo: logoSchema,
   }),
 ]);
 let running = false;
