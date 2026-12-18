@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   FiPlus,
+  FiFilm,
   FiChevronLeft,
   FiChevronRight,
   FiEdit3,
@@ -14,6 +15,7 @@ import { write } from "../api";
 import { loadScenes, record, script } from "../store";
 import ProjectImage from "../components/ProjectImage";
 import Storyboard from "./Storyboard";
+import ShotPlan from "./ShotPlan";
 import Drawing from "./Drawing";
 import {
   dateKey,
@@ -334,6 +336,7 @@ export default function Production({ project, view, title, initial }) {
   const [pending, filter] = useState(false);
   const [toggling, setToggling] = useState(null);
   const [selected, select] = useState("");
+  const [planning, setPlanning] = useState(null);
 
   const today = dateKey(new Date());
   const { days, shots } = data;
@@ -437,7 +440,7 @@ export default function Production({ project, view, title, initial }) {
     });
   }
   const hints = {
-    board: "Sketch or upload each shot in story order.",
+    board: "Plan shots from your script, then draw or upload each frame.",
     shots: "Plan camera setups and mark each shot as you finish.",
     schedule: "Pick a date to assign scenes, cast and crew.",
 
@@ -451,14 +454,31 @@ export default function Production({ project, view, title, initial }) {
           <p>{hints[view]}</p>
         </div>
         {(view === "shots" || view === "board") && (
-          <button
-            className="gold"
-            disabled={busy}
-            onClick={() => open({ sceneId })}
-          >
-            <FiPlus />
-            {view === "board" ? "Add frame" : "Add shot"}
-          </button>
+          <div className="shoot-controls">
+            {view === "board" && (
+              <button
+                className="gold"
+                disabled={busy || (!!selected && !sceneIds.has(selected))}
+                onClick={() => {
+                  report("");
+                  setPlanning(
+                    selected ? scenes.filter((s) => s.id === selected) : scenes,
+                  );
+                }}
+              >
+                <FiFilm />
+                Plan shots from script
+              </button>
+            )}
+            <button
+              className={view === "board" ? "glass" : "gold"}
+              disabled={busy}
+              onClick={() => open({ sceneId })}
+            >
+              <FiPlus />
+              {view === "board" ? "Add frame" : "Add shot"}
+            </button>
+          </div>
         )}
         {view === "schedule" && (
           <button className="gold" onClick={() => open(planned || { date })}>
@@ -482,6 +502,14 @@ export default function Production({ project, view, title, initial }) {
         )}
       </div>
       {!item && error && <p role="alert">{error}</p>}
+      {planning && view === "board" && (
+        <ShotPlan
+          scenes={planning}
+          shots={shots}
+          save={(next) => store({ ...data, shots: next })}
+          close={() => setPlanning(null)}
+        />
+      )}
       {view === "board" && (
         <Storyboard
           scenes={scenes}

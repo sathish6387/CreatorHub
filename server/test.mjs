@@ -1334,6 +1334,27 @@ test(
     await modal.getByRole("button", { name: "Delete", exact: true }).click();
     await prep.getByText("No expenses recorded.").waitFor();
 
+    await tool("Storyboard");
+    await sceneSelect.selectOption({ index: 2 });
+    await button("Plan shots from script").click();
+    await button("Deselect all").click();
+    await modal.getByRole("checkbox").first().check();
+    await button("Add 1 shot").click();
+    await modal.waitFor({ state: "detached" });
+    await page.reload();
+    await sceneSelect.selectOption({ index: 2 });
+    await button("Draw frame 2").click();
+    await modal.getByLabel("Draw storyboard frame").waitFor();
+    assert.ok(await modal.getByLabel("Shot description").inputValue());
+    assert.ok(await modal.getByLabel("Camera angle").inputValue());
+    await button("Cancel").click();
+    await button("Plan shots from script").click();
+    await modal.getByText(/1 already planned|All suggested shots/).waitFor();
+    await button("Close shot plan").click();
+    await prep.locator(".frame-grid article").first().waitFor();
+    assert.equal(await prep.locator(".frame-grid article").count(), 2);
+    assert.equal(await prep.locator(".frame-art img").count(), 1);
+
     await page.getByText("New project", { exact: true }).click();
     await page.fill("[name=name]", "Screen test");
     await page.locator("form button[type=submit]").click();

@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { planShots, mergeShots } from "../client/src/pages/shotPlanner.js";
 import { minorUnits, totals, expenseCSV } from "../client/src/pages/ledger.js";
 import {
   monthGrid,
@@ -7,6 +8,84 @@ import {
   swapShot,
   frameGroups,
 } from "../client/src/pages/production.js";
+
+test("planner follows scene order, action beats, dialogue and camera cues", async () => {
+  const block = (type, content) => ({ type, content });
+  const script = [
+    {
+      id: "room",
+      heading: "INT. ROOM",
+      blocks: [
+        block(
+          "action",
+          "A man enters a dark room, notices a letter on the table and opens it.",
+        ),
+        block("character", "MIRA"),
+        block("parenthetical", "quietly"),
+        block("dialogue", "Is it yours?"),
+        block("character", "RAJ"),
+        block("dialogue", "No."),
+        block("transition", "CUT TO:"),
+      ],
+    },
+    { id: "empty", heading: "", blocks: [block("action", " ")] },
+    {
+      id: "road",
+      heading: "EXT. ROAD",
+      blocks: [block("action", "Mira walks. A car stops.")],
+    },
+  ];
+  const shots = (await planShots(script, [])).map((row) => row.shot);
+  assert.deepEqual(
+    shots.map((s) => s.sceneId),
+    [...Array(6).fill("room"), ...Array(3).fill("road")],
+  );
+  assert.deepEqual(
+    shots.slice(0, 6).map((s) => s.angle),
+    [
+      "Establishing wide",
+      "Medium wide",
+      "Close-up",
+      "Insert",
+      "Close-up",
+      "Over the shoulder",
+    ],
+  );
+  assert.match(shots[4].description, /MIRA \(quietly\).*Is it yours/);
+  assert.ok(shots.every((s) => s.lens && s.movement && !s.done && !s.image));
+});
+
+test("replanning keeps drawings, manual shots, repeated beats and selective additions", async () => {
+  const scenes = [
+    {
+      id: "a",
+      heading: "INT. ROOM",
+      blocks: [
+        { type: "action", content: "A bell rings. Mira walks. A bell rings." },
+      ],
+    },
+  ];
+  const manual = {
+    id: "manual",
+    sceneId: "a",
+    description: "Mira walks.",
+    image: "original",
+    done: true,
+  };
+  const plan = await planShots(scenes, [manual]);
+  assert.equal(plan[2].anchor, "manual");
+  const existing = mergeShots([manual], plan, new Set([plan[3].shot.id]));
+  existing[1] = { ...existing[1], description: "Revised", image: "sketch" };
+  const again = await planShots(scenes, existing);
+  const added = mergeShots(
+    existing,
+    again,
+    new Set(again.map((row) => row.shot.id)),
+  );
+  assert.deepEqual(added, [plan[0].shot, plan[1].shot, manual, existing[1]]);
+  assert.ok((await planShots(scenes, added)).every((row) => row.anchor));
+  assert.deepEqual(await planShots([], added), []);
+});
 
 test("budget arithmetic preserves fractional amounts and distinguishes unpaid expenses", () => {
   assert.deepEqual(

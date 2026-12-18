@@ -35,6 +35,8 @@ Use Cast to assign actors to one or more character profiles. Crew records includ
 
 ## Shooting and progress
 
+In Storyboard, choose All scenes or a single scene and select **Plan shots from script**. Review the camera suggestions, deselect any shots you do not need and add the rest. The planner uses local rules for scene headings, action and dialogue. It does not send the script to an AI service. Existing shots and artwork are preserved. Changed script text can produce new suggestions, so review the selection after revisions.
+
 Open Pre-production and choose Storyboard. Draw a frame or upload a sketch for each shot. Frames follow the scene order in the script. Use the arrows to reorder shots within each scene and Review sequence to step through them. Edit a frame to move it to another scene, including when its original scene was removed. The Shot list tracks completion for the same shots.
 
 Schedule supports one shoot per local calendar date. Pick a date and select one or more scenes and the people needed that day. A wrap time earlier than the general call means the shoot ends the next day.
