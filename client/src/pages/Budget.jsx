@@ -300,11 +300,33 @@ export default function Budget({ project, days }) {
   const [savingId, setSavingId] = useState(null);
   const [paymentError, setPaymentError] = useState("");
   const { currency, limit, expenses, allocations } = data;
-  const money = new Intl.NumberFormat(currency === "INR" ? "en-IN" : "en-GB", {
-    style: "currency",
-    currency,
-  });
-  const fmt = (n) => money.format(n / 100);
+  const money =
+    currency === "INR"
+      ? new Intl.NumberFormat("en-IN", {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        })
+      : new Intl.NumberFormat("en-GB", { style: "currency", currency });
+  function fmt(n) {
+    if (currency !== "INR") return money.format(n / 100);
+    // Older system fonts can lack U+20B9. Keep the text for copying and speech.
+    return (
+      <bdi className="ledger-inr">
+        {n < 0 ? "-" : ""}
+        <i className="sr-only">₹</i>
+        <svg aria-hidden="true" focusable="false" viewBox="0 0 14 20">
+          <path
+            d="M1 1h12M1 6h12M4 1c7 0 7 10 0 10H2l8 8"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+        </svg>
+        {money.format(Math.abs(n) / 100)}
+      </bdi>
+    );
+  }
   const { paid, due, total } = totals(expenses);
   const left = limit - total;
   const pct = limit ? Math.min(100, (total / limit) * 100) : 0;
@@ -608,7 +630,7 @@ export default function Budget({ project, days }) {
                             <FiChevronDown />
                           </span>
                           <small>
-                            {cap ? "Allocated " + fmt(cap) : "No allocation"}
+                            {cap ? <>Allocated {fmt(cap)}</> : "No allocation"}
                           </small>
                           {!!cap && spent > cap && (
                             <small className="over">
@@ -649,12 +671,14 @@ export default function Budget({ project, days }) {
                                   </select>
                                 </label>
                                 <small role="status">
-                                  {savingId === c
-                                    ? "Saving…"
-                                    : "Settled " +
-                                      fmt(settled) +
-                                      " · Unpaid " +
-                                      fmt(unpaid)}
+                                  {savingId === c ? (
+                                    "Saving…"
+                                  ) : (
+                                    <>
+                                      Settled {fmt(settled)} · Unpaid{" "}
+                                      {fmt(unpaid)}
+                                    </>
+                                  )}
                                 </small>
                                 {entries.map((entry) => (
                                   <label key={entry.id}>

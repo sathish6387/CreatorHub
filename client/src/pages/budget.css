@@ -1,6 +1,13 @@
 .ledger {
   font-variant-numeric: tabular-nums;
 }
+.ledger-inr > svg {
+  display: inline-block;
+  width: 0.5em;
+  height: 0.72em;
+  margin-right: 0.06em;
+  vertical-align: baseline;
+}
 .ledger .prep-intro p,
 .ledger .shoot-bar button,
 .ledger-balance,
@@ -157,7 +164,7 @@
 .category-toggle strong {
   margin-left: auto;
 }
-.category-toggle svg {
+.category-toggle > span > svg {
   flex: none;
   color: var(--gold);
 }
@@ -166,7 +173,7 @@
 .category-payments button {
   color: var(--gold);
 }
-.category-toggle[aria-expanded="true"] svg {
+.category-toggle[aria-expanded="true"] > span > svg {
   transform: rotate(180deg);
 }
 .category-payments {

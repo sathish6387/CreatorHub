@@ -1354,6 +1354,22 @@ test(
     await page.reload();
     await button("Equipment").click();
     assert.equal(await payment.inputValue(), "paid");
+    for (const area of [
+      ".ledger-balance",
+      ".ledger-totals",
+      ".ledger-line",
+      ".category-toggle",
+      ".category-payments",
+    ]) {
+      const amount = prep.locator(area + " .ledger-inr").first();
+      assert.match(await amount.textContent(), /^₹[\d,]+\.\d{2}$/);
+      const symbol = amount.locator("svg[aria-hidden=true]");
+      await symbol.waitFor({ state: "visible" });
+      assert.equal(
+        await symbol.evaluate((el) => getComputedStyle(el).transform),
+        "none",
+      );
+    }
     await prep.locator(".ledger-totals").getByText("Settled ₹750.25").waitFor();
     await prep.locator(".ledger-balance").getByText("₹249.75").waitFor();
     await button("+ Add expense").click();
