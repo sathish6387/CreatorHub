@@ -5,9 +5,11 @@ import {
   FiArrowLeft,
   FiArrowRight,
   FiPlus,
+  FiZap,
   FiX,
 } from "react-icons/fi";
 import { frameGroups } from "./production";
+import GenerateFrames from "./GenerateFrames";
 import "./storyboard.css";
 
 const number = (n) => String(n).padStart(2, "0");
@@ -78,6 +80,8 @@ function Review({ frames, start, close }) {
 }
 
 export default function Storyboard({
+  projectId,
+  saveImages,
   scenes,
   shots,
   selected,
@@ -93,6 +97,8 @@ export default function Storyboard({
   );
   const order = new Map(sequence.map(({ shot }, i) => [shot.id, i]));
   const [review, show] = useState(null);
+  const [targets, generate] = useState(null);
+  const empty = sequence.filter(({ shot }) => !shot.image).slice(0, 10);
   return (
     <>
       <div className="shoot-bar board-bar">
@@ -108,10 +114,18 @@ export default function Storyboard({
             </option>
           ))}
         </select>
-        <button disabled={!sequence.length || busy} onClick={() => show(0)}>
-          <FiMaximize2 />
-          Review sequence
-        </button>
+        <div className="shoot-controls">
+          {!!empty.length && (
+            <button disabled={busy} onClick={() => generate(empty)}>
+              <FiZap />
+              Draw empty frames ({empty.length})
+            </button>
+          )}
+          <button disabled={!sequence.length || busy} onClick={() => show(0)}>
+            <FiMaximize2 />
+            Review sequence
+          </button>
+        </div>
       </div>
       {visible.map((group) => (
         <section key={group.id} className="board-scene">
@@ -153,6 +167,15 @@ export default function Storyboard({
                   </button>
                   <div className="frame-tools">
                     <strong>Shot {number(i + 1)}</strong>
+                    <button
+                      className="ai-shot"
+                      aria-label={"AI drawing for frame " + (position + 1)}
+                      disabled={busy}
+                      onClick={() => generate([sequence[position]])}
+                    >
+                      <FiZap />
+                      AI draw
+                    </button>
                     {[-1, 1].map((by) => (
                       <button
                         key={by}
@@ -197,6 +220,14 @@ export default function Storyboard({
       ))}
       {review !== null && (
         <Review frames={sequence} start={review} close={() => show(null)} />
+      )}
+      {targets && (
+        <GenerateFrames
+          projectId={projectId}
+          items={targets}
+          save={saveImages}
+          close={() => generate(null)}
+        />
       )}
     </>
   );

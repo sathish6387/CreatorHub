@@ -13,11 +13,12 @@ export function account() {
 export function getData(key, fallback) {
   return current?.data[key.replace("creatorhub:", "")] ?? fallback;
 }
-export async function request(path, method = "GET", body) {
+export async function request(path, method = "GET", body, signal) {
   let response;
   try {
     response = await fetch("/api/" + path, {
       method,
+      signal,
       credentials: "same-origin",
       headers: {
         "Content-Type": "application/json",

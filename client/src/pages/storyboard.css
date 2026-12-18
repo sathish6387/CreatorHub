@@ -1,3 +1,83 @@
+.frame-tools .ai-shot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: auto;
+  padding: 0 8px;
+  font-size: 13px;
+  color: var(--gold);
+  background: #edc18112;
+}
+.frame-tools {
+  flex-wrap: wrap;
+}
+.prep-dialog.ai-frames {
+  width: min(650px, 94vw);
+  padding: 0 clamp(14px, 3vw, 24px);
+}
+.prep-dialog.ai-frames[open] {
+  display: flex;
+  flex-direction: column;
+}
+.ai-frames header h2 {
+  font-size: 22px;
+}
+.ai-body {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-right: 5px;
+}
+.ai-body small {
+  display: block;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.55;
+}
+.ai-body fieldset {
+  display: grid;
+  gap: 14px;
+  margin: 16px 0;
+  min-width: 0;
+}
+.ai-body select {
+  display: block;
+  margin-top: 6px;
+  width: 100%;
+}
+.ai-shots {
+  margin-bottom: 14px;
+  max-height: 23dvh;
+  overflow: auto;
+}
+.ai-shots > div {
+  border-top: 1px solid var(--rule);
+  padding: 10px 0;
+}
+.ai-result {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 16px;
+  cursor: pointer;
+}
+.ai-result img {
+  border-radius: 8px;
+  width: 100%;
+  aspect-ratio: 16/9;
+}
+.ai-result span {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 10px;
+}
+.ai-frames [role="status"] {
+  padding: 10px 0;
+  color: var(--gold);
+}
+.ai-frames footer {
+  border-top: 1px solid var(--rule);
+  margin-top: 12px;
+}
 .prep-dialog.shot-plan {
   width: min(700px, 94vw);
   padding: 0 clamp(16px, 3vw, 30px);

@@ -1,4 +1,5 @@
 import { exportPdf, pdfSettings } from "./pdf.mjs";
+import { installStoryboard } from "./storyboard.mjs";
 import { installTeam, sharedProfile } from "./team.mjs";
 import express from "express";
 import helmet from "helmet";
@@ -394,6 +395,7 @@ export async function makeApp(db, config = settings(process.env)) {
     next();
   });
   await installTeam(api, users);
+  await installStoryboard(api, db);
   api.get("/workspace", async (req, res) => {
     const user = await users.findOne(
       { _id: req.owner, ...req.permission },

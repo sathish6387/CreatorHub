@@ -35,6 +35,10 @@ Use Cast to assign actors to one or more character profiles. Crew records includ
 
 ## Shooting and progress
 
+Use **AI draw** on a saved shot, or **Draw empty frames** to process up to ten empty shots in the current scene filter. Select a drawing style and optional visual direction, then choose Generate. Review the results before saving. Replacing a drawing requires explicit confirmation. Use the pencil icon to draw over a saved result. Manual drawing and upload work independently of AI access.
+
+The backend sends the selected shot description, camera details, scene heading and optional direction to FLUX.2 Klein 4B through Vercel AI Gateway. Only owners and project editors can request drawings. Generation uses gateway credit and may require billing verification. Each UTC day allows ten attempts per owner across projects and fifteen across the site, including failed requests. The deployment uses Vercel OIDC. For local development set AI_GATEWAY_API_KEY in the server environment only. Keep provider credentials out of source control. The automated tests use simulated images.
+
 In Storyboard, choose All scenes or a single scene and select **Plan shots from script**. Review the camera suggestions, deselect any shots you do not need and add the rest. The planner uses local rules for scene headings, action and dialogue. It does not send the script to an AI service. Existing shots and artwork are preserved. Changed script text can produce new suggestions, so review the selection after revisions.
 
 Open Pre-production and choose Storyboard. Draw a frame or upload a sketch for each shot. Frames follow the scene order in the script. Use the arrows to reorder shots within each scene and Review sequence to step through them. Edit a frame to move it to another scene, including when its original scene was removed. The Shot list tracks completion for the same shots.

@@ -512,6 +512,17 @@ export default function Production({ project, view, title, initial }) {
       )}
       {view === "board" && (
         <Storyboard
+          projectId={project.id}
+          saveImages={(images) =>
+            store({
+              ...data,
+              shots: shots.map((shot) =>
+                images.has(shot.id)
+                  ? { ...shot, image: images.get(shot.id) }
+                  : shot,
+              ),
+            })
+          }
           scenes={scenes}
           shots={shots}
           selected={selected}

@@ -23,6 +23,11 @@ async function setup(t) {
     await mongo.close();
   });
   const app = await makeApp(db);
+  // Never use live provider credentials during tests.
+  app.locals.drawFrame = async () => ({
+    mediaType: "image/jpeg",
+    uint8Array: await readFile("../client/public/frame.jpg"),
+  });
   const server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => server.close());
@@ -44,7 +49,7 @@ async function setup(t) {
       },
       body: JSON.stringify(body),
     });
-  return { url, request, db };
+  return { url, request, db, app };
 }
 const film = (id, name) => ({
   id,
@@ -55,6 +60,83 @@ const film = (id, name) => ({
   created: new Date().toISOString(),
 });
 
+test("storyboard generation checks saved shots, limits requests and sends only relevant fields", async (t) => {
+  const { request, app } = await setup(t);
+  const path = "projects/42/storyboard";
+  const body = { shotId: "shot", style: "pencil", direction: "early morning" };
+  assert.equal((await request(path, body)).status, 401);
+  const shot = {
+    id: "shot",
+    sceneId: "s",
+    description: "The train arrives",
+    angle: "Wide",
+    movement: "Tracking",
+    lens: "35 mm",
+    done: false,
+  };
+  const data = {
+    projects: [film(42, "Private title")],
+    "prep:42": {
+      crew: [],
+      characters: [],
+      cast: [],
+      locations: [],
+      shots: [shot],
+    },
+    "script:42": {
+      activeSceneId: "s",
+      scenes: [
+        {
+          id: "s",
+          title: "Scene 1",
+          heading: "EXT. STATION",
+          blocks: [{ type: "action", id: "block", content: "Private line" }],
+        },
+      ],
+    },
+  };
+  const auth = await request("auth/register", {
+    email: "frame@example.com",
+    name: "Director",
+    password: randomUUID(),
+    data,
+  });
+  const cookie = auth.headers.get("set-cookie").split(";")[0];
+  assert.equal(
+    (await request(path, { ...body, style: "invalid" }, cookie)).status,
+    400,
+  );
+  assert.equal(
+    (await request(path, { ...body, shotId: "other" }, cookie)).status,
+    404,
+  );
+  let prompt;
+  app.locals.drawFrame = async (text) => {
+    prompt = text;
+    return { mediaType: "image/png", uint8Array: Buffer.from("sample") };
+  };
+  const response = await request(path, body, cookie);
+  assert.equal(response.status, 200);
+  assert.match((await response.json()).image, /^data:image\/png;base64,/);
+  for (const part of [
+    "The train arrives",
+    "EXT. STATION",
+    "35 mm",
+    "early morning",
+  ])
+    assert.ok(prompt.includes(part));
+  assert.doesNotMatch(prompt, /Private|@example/);
+  app.locals.drawFrame = async () => {
+    throw Object.assign(new Error("sensitive details"), { statusCode: 403 });
+  };
+  const rejected = await request(path, body, cookie);
+  assert.equal(rejected.status, 503);
+  assert.doesNotMatch(await rejected.text(), /sensitive details/);
+  const rest = await Promise.all(
+    Array.from({ length: 9 }, () => request(path, body, cookie)),
+  );
+  assert.equal(rest.filter((r) => r.status === 429).length, 1);
+});
 test("sharing isolates projects, protects contacts and enforces role changes and revocation", async (t) => {
   const { request, db } = await setup(t);
   async function register(name, data = {}) {
@@ -130,6 +212,7 @@ test("sharing isolates projects, protects contacts and enforces role changes and
   };
   assert.equal((await shared("workspace/script:11", save, "PUT")).status, 403);
   assert.equal((await shared("workspace/pdf:11", save, "PUT")).status, 403);
+  assert.equal((await shared("projects/11/storyboard", {})).status, 403);
   assert.equal((await shared("projects/11/drafts")).status, 403);
   assert.equal(
     (await shared(notes, { sceneId: "s", body: "Keep this shot" })).status,
@@ -165,6 +248,7 @@ test("sharing isolates projects, protects contacts and enforces role changes and
   );
   assert.equal((await shared("workspace/script:12", save, "PUT")).status, 403);
   assert.equal((await shared("workspace/pdf:12", save, "PUT")).status, 403);
+  assert.equal((await shared("projects/12/storyboard", {})).status, 403);
   assert.equal((await shared(team, invite)).status, 403);
   assert.equal((await shared("projects/11", save, "DELETE")).status, 403);
   assert.equal((await shared("workspace/script:11", save, "PUT")).status, 200);
@@ -1354,6 +1438,34 @@ test(
     await prep.locator(".frame-grid article").first().waitFor();
     assert.equal(await prep.locator(".frame-grid article").count(), 2);
     assert.equal(await prep.locator(".frame-art img").count(), 1);
+    const originalFrame = await prep
+      .locator(".frame-art img")
+      .getAttribute("src");
+    await button("Draw empty frames (1)").click();
+    await modal.getByLabel("Drawing style").selectOption("ink");
+    await button("Generate").click();
+    await modal.getByAltText("Generated frame 1").waitFor();
+    await button("Save drawing").click();
+    await modal.waitFor({ state: "detached" });
+    await page.reload();
+    await sceneSelect.selectOption({ index: 2 });
+    assert.equal(await prep.locator(".frame-art img").count(), 2);
+    assert.equal(
+      await prep.locator(".frame-art img").first().getAttribute("src"),
+      originalFrame,
+    );
+    await button("Edit frame 2").click();
+    await modal.getByLabel("Draw storyboard frame").waitFor();
+    await button("Cancel").click();
+    await button("AI drawing for frame 1").click();
+    await button("Generate").click();
+    await button("Replace drawing").waitFor();
+    page.once("dialog", (d) => d.accept());
+    await button("Close AI drawings").click();
+    assert.equal(
+      await prep.locator(".frame-art img").first().getAttribute("src"),
+      originalFrame,
+    );
 
     await page.getByText("New project", { exact: true }).click();
     await page.fill("[name=name]", "Screen test");

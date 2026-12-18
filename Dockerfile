@@ -16,7 +16,7 @@ RUN npm ci --omit=dev --no-audit --no-fund \
  && npm cache clean --force \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=ui /app/client/dist /app/client/dist
-COPY server/index.mjs server/runtime.mjs server/team.mjs server/pdf.mjs ./
+COPY server/index.mjs server/runtime.mjs server/team.mjs server/pdf.mjs server/storyboard.mjs ./
 USER node
 EXPOSE 4000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 CMD ["node","-e","fetch('http://127.0.0.1:'+process.env.PORT+'/readyz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]

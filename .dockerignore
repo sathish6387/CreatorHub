@@ -13,6 +13,7 @@ server/**
 !server/index.mjs
 !server/team.mjs
 !server/pdf.mjs
+!server/storyboard.mjs
 !server/runtime.mjs
 **/.env*
 **/*.pem

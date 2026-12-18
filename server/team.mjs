@@ -33,6 +33,7 @@ export async function installTeam(api, users) {
     const base = "/projects/" + id;
     const editor = access.role === "editor";
     const permitted =
+      (editor && req.method === "POST" && req.path === base + "/storyboard") ||
       (editor && req.method === "POST" && req.path === "/pdf") ||
       (req.method === "GET" && req.path === "/workspace") ||
       (req.path === base + "/notes" &&
