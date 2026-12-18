@@ -38,7 +38,7 @@ export function swapShot(shots, id, step) {
   return next;
 }
 export const sceneName = (s) =>
-  s.title + " · " + (s.heading || "Untitled scene");
+  s.title + " · " + (s.sceneTitle || s.heading || "Untitled scene");
 export const isShot = (s) => ["Shot", "Completed"].includes(s.status);
 export function minutesBetween(start, end) {
   const minutes = (time) =>

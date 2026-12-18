@@ -960,10 +960,14 @@ test(
       .setInputFiles("../client/public/frame.jpg");
     await page.getByLabel("Remove reference 1").waitFor();
     await page.selectOption("[name=status]", "Shot");
-    await page.fill("[name=heading]", "EXT. STATION");
+    const sceneTitle = page.getByLabel("Scene title", { exact: true });
+    assert.equal(await sceneTitle.getAttribute("placeholder"), null);
+    assert.equal(await sceneTitle.inputValue(), "");
+    await sceneTitle.fill("The last train");
+    await page.selectOption("[name=setting]", "EXT");
     await page.fill("[name=location]", "Station");
     await page.getByText("Save scene", { exact: true }).click();
-    await page.getByText("EXT. STATION").waitFor();
+    await page.getByText("The last train").waitFor();
     const checkCards = async () => {
       await nav.getByRole("link", { name: "Dashboard" }).click();
       await page.locator(".desk-projects article").first().waitFor();
@@ -994,7 +998,7 @@ test(
     await checkCards();
     await page.reload();
     await choose("Scenes", "First draft", 1);
-    await page.getByText("EXT. STATION").waitFor();
+    await page.getByText("The last train").waitFor();
     await page.getByText("Track the train").waitFor();
     await page.locator(".plans img").waitFor();
     const filter = page.getByLabel("Filter by shooting status");
@@ -1004,16 +1008,21 @@ test(
     await search.fill("River");
     assert.equal(await page.locator(".plans article").count(), 0);
     await search.fill("mira");
-    await page.locator(".plans article").getByText("EXT. STATION").waitFor();
+    await page.locator(".plans article").getByText("The last train").waitFor();
     await search.fill("");
     await filter.selectOption("");
     await page.getByLabel("Move Scene 3 up").click();
     const station = page.locator(".plans article").nth(1);
-    await station.getByText("EXT. STATION").waitFor();
+    await station.getByText("The last train").waitFor();
+    await station.getByRole("button", { name: "Edit", exact: true }).click();
+    assert.equal(await sceneTitle.inputValue(), "The last train");
+    await sceneTitle.fill("Missed departure");
+    await page.getByText("Save scene", { exact: true }).click();
+    await station.getByText("Missed departure").waitFor();
     await station.getByText("Open script").click();
     assert.equal(
       await page.getByLabel("Scene heading").inputValue(),
-      "EXT. STATION",
+      "EXT. STATION - DAY",
     );
     const field = (name) => page.getByLabel(name, { exact: true });
     await field("action").fill("A train disappears into the fog.");
@@ -1151,7 +1160,7 @@ test(
       .first()
       .waitFor();
     await choose("Scenes", "First draft", 1);
-    await page.getByText("EXT. STATION").waitFor();
+    await page.getByText("Missed departure").waitFor();
     await page.getByText("Track the train").waitFor();
     await page.locator(".plans img").waitFor();
     await choose("Pre-production", "First draft", 1);
@@ -1196,7 +1205,7 @@ test(
     await page.reload();
     await prep.locator("summary").filter({ hasText: "Sam" }).click();
     await prep.getByText("Missed the last train.").waitFor();
-    await prep.getByRole("link", { name: /EXT. STATION/ }).waitFor();
+    await prep.getByRole("link", { name: /Missed departure/ }).waitFor();
     for (const width of [320, 390, 768, 1024, 1152, 1440]) {
       await page.setViewportSize({ width, height: 860 });
       await checkNav("Pre-production");
@@ -1273,7 +1282,7 @@ test(
     await button("Add shoot day").click();
     await modal.getByLabel("Shoot date").fill("2028-02-29");
     await modal.getByLabel("Meeting point").fill("South gate");
-    await modal.getByLabel(/EXT. STATION/).check();
+    await modal.getByLabel(/Missed departure/).check();
     await modal.getByLabel(/Jay/).check();
     await modal.getByLabel("Instructions").fill("Bring rain covers.");
     await modal.getByLabel("Actual start").fill("07:15");
@@ -1495,10 +1504,10 @@ test(
     await page.waitForFunction(
       () =>
         document.querySelector('[aria-label="Scene heading"]')?.value ===
-        "EXT. STATION",
+        "EXT. STATION - DAY",
     );
     await choose("Scenes", "First draft");
-    await page.getByText("EXT. STATION").waitFor();
+    await page.getByText("Missed departure").waitFor();
     await choose("Scenes", "Screen test");
     await page.getByText("Untitled scene").waitFor();
     await choose("Script updates", "Screen test");

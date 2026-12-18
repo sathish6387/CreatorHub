@@ -393,7 +393,9 @@ function ScriptEditorV2({ ref, shared = false }) {
             >
               <button onClick={() => setActiveSceneId(s.id)}>
                 {s.title}
-                <small className="truncate">{s.heading || "Untitled"}</small>
+                <small className="truncate">
+                  {s.sceneTitle || s.heading || "Untitled"}
+                </small>
               </button>
               <button
                 aria-label={"Move " + s.title + " up"}

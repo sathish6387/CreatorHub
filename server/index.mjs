@@ -31,6 +31,7 @@ const jpeg = text
   .max(320000)
   .regex(/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/);
 const scene = z.object({
+  sceneTitle: text.trim().optional(),
   location: text.optional(),
   description: text.optional(),
   setting: text.optional(),

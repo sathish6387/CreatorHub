@@ -478,7 +478,8 @@ function Directory({ project }) {
                       to={"/projects/" + project.id + "/script"}
                       state={{ sceneId: s.id }}
                     >
-                      {s.title} · {s.heading || "Untitled scene"}
+                      {s.title} ·{" "}
+                      {s.sceneTitle || s.heading || "Untitled scene"}
                       <FiArrowUpRight />
                     </Link>
                   ))}

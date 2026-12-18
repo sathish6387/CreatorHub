@@ -143,6 +143,7 @@ function Workspace() {
         p.name,
         p.type,
         ...(script(p.id).scenes || []).flatMap((s) => [
+          s.sceneTitle,
           s.heading,
           ...s.blocks.map((b) => b.content),
         ]),

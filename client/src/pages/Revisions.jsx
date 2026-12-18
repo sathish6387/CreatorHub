@@ -4,6 +4,7 @@ import { record, loadScenes, renumber } from "../store";
 import { Activity } from "./Dashboard";
 function fields(s) {
   return [
+    ["Scene title", s.sceneTitle],
     ["Heading", s.heading],
     ["Setting", s.setting],
     ["Time", s.time],

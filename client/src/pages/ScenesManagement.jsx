@@ -20,6 +20,14 @@ import {
 } from "../store";
 import ProjectImage from "../components/ProjectImage";
 const statuses = ["Planned", "Ready to Shoot", "Shot", "Completed"];
+function headingFromDetails(scene) {
+  const location = scene.location?.trim();
+  if (!location) return "";
+  return [scene.setting + ". " + location, scene.time?.trim()]
+    .filter(Boolean)
+    .join(" - ")
+    .toUpperCase();
+}
 export default function ScenesManagement() {
   const { id } = useParams();
   const [scenes, setScenes] = useState(() => loadScenes(findProject(id)));
@@ -32,7 +40,14 @@ export default function ScenesManagement() {
   const visible = scenes.filter(
     (s) =>
       (!filter || (s.status || "Planned") === filter) &&
-      [s.heading, s.notes, s.description, locationOf(s), ...cast(s)]
+      [
+        s.sceneTitle,
+        s.heading,
+        s.notes,
+        s.description,
+        locationOf(s),
+        ...cast(s),
+      ]
         .join(" ")
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
@@ -71,7 +86,10 @@ export default function ScenesManagement() {
         .map((c) => c.trim())
         .filter(Boolean),
     };
-    if (!scene.heading.trim()) return;
+    scene.sceneTitle = values.sceneTitle.trim();
+    // Keep headings written in the screenplay independent of the planning title.
+    if (!editing.heading || editing.heading === headingFromDetails(editing))
+      scene.heading = headingFromDetails(scene);
     const list = scenes.some((s) => s.id === scene.id)
       ? scenes.map((s) => (s.id === scene.id ? scene : s))
       : [...scenes, scene];
@@ -149,7 +167,7 @@ export default function ScenesManagement() {
                   <FiArrowDown />
                 </button>
               </div>
-              <h2>{s.heading || "Untitled scene"}</h2>
+              <h2>{s.sceneTitle || s.heading || "Untitled scene"}</h2>
               <small>
                 {[locationOf(s), s.setting, s.time, ...cast(s)]
                   .filter(Boolean)
@@ -205,13 +223,13 @@ export default function ScenesManagement() {
           >
             <h2>Scene details</h2>
             <label>
-              Scene heading
+              Scene title
               <input
                 autoFocus
-                required
-                name="heading"
-                defaultValue={editing.heading}
-                placeholder="EXT. STATION - DAY"
+                required={!editing.heading || !!editing.sceneTitle}
+                pattern=".*\S.*"
+                name="sceneTitle"
+                defaultValue={editing.sceneTitle || ""}
               />
             </label>
             <div className="plan-bar">
