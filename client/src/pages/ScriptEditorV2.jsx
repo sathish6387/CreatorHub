@@ -1,5 +1,6 @@
 import { loadScenes, renumber, moveScene, cast, newScene } from "../store";
-import { paginate, downloadPdf } from "./pagination";
+import { paginate } from "./pagination";
+import ScriptExport from "./ScriptExport";
 import { createPortal } from "react-dom";
 import {
   FiArrowUp,
@@ -244,6 +245,7 @@ function ScriptEditorV2({ ref, shared = false }) {
   }
   useEffect(() => {
     function key(e) {
+      if (exporting) return;
       if (e.key === "Escape") {
         setHelp(false);
         setFocus(false);
@@ -261,16 +263,6 @@ function ScriptEditorV2({ ref, shared = false }) {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   });
-  async function exportDraft() {
-    setExporting(true);
-    try {
-      await downloadPdf(pages, project.name);
-    } catch (e) {
-      window.alert(e.message);
-    } finally {
-      setExporting(false);
-    }
-  }
   const leave = () => navigate(`/projects/${id}`);
   const saveLabel =
     saveState === "saving"
@@ -354,9 +346,9 @@ function ScriptEditorV2({ ref, shared = false }) {
         >
           <FiPrinter />
         </button>
-        <button onClick={exportDraft} disabled={exporting} title="Download PDF">
+        <button onClick={() => setExporting(true)} title="Download PDF">
           <FiDownload />
-          {exporting ? "…" : "PDF"}
+          PDF
         </button>
         <button
           title="Focus mode"
@@ -555,6 +547,15 @@ function ScriptEditorV2({ ref, shared = false }) {
           </article>
         </main>
       </div>
+      {createPortal(
+        <ScriptExport
+          open={exporting}
+          close={() => setExporting(false)}
+          project={project}
+          pages={pages}
+        />,
+        document.body,
+      )}
       {createPortal(
         <div className="printed">
           {pages.map((rows, i) => (

@@ -1,0 +1,300 @@
+.script-export {
+  margin: auto;
+  padding: 0;
+  width: min(560px, calc(100vw - 24px));
+  max-width: none;
+  max-height: 94dvh;
+  background: #191a1d;
+  color: #f8f6f2;
+  border: 1px solid #38393d;
+  border-radius: 18px;
+  box-shadow: 0 24px 90px #0009;
+  overflow: hidden;
+  accent-color: var(--gold);
+  font:
+    14px/1.4 "Geist Variable",
+    sans-serif;
+}
+.script-export[open] {
+  display: flex;
+  flex-direction: column;
+}
+.script-export::backdrop {
+  background: #08090bd9;
+}
+.script-export :is(header, footer, nav, .mark-toggle) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.script-export header {
+  padding: 18px 24px;
+  border-bottom: 1px solid #333438;
+}
+.script-export header > div {
+  min-width: 0;
+}
+.script-export h2 {
+  font:
+    26px/1.2 "DM Serif Display",
+    serif;
+}
+.script-export header p,
+.script-export small {
+  display: block;
+  font-size: 13px;
+  color: #b7b8c0;
+  margin-top: 4px;
+  font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.script-export button,
+.script-export .logo-file {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 9px;
+  min-height: 40px;
+  font-weight: 550;
+}
+.script-export button:hover:not(:disabled) {
+  background: #ffffff10;
+}
+.script-export button:disabled {
+  opacity: 0.45;
+}
+.script-export svg {
+  font-size: 17px;
+}
+.script-export form {
+  padding: 18px 24px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.script-export fieldset {
+  min-width: 0;
+}
+.script-export legend,
+.script-export .mark-toggle {
+  font-size: 16px;
+  font-weight: 600;
+}
+.script-export legend {
+  margin-bottom: 14px;
+  color: var(--gold);
+}
+.script-export .export-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.script-export .export-fields label:first-child {
+  grid-column: 1/-1;
+}
+.script-export label {
+  display: grid;
+  gap: 6px;
+  color: #e3e2de;
+  font-size: 13px;
+}
+.script-export input {
+  min-width: 0;
+  width: 100%;
+  font: inherit;
+}
+.script-export input:is([type="text"], [type="date"], [type="color"]) {
+  background: #111214;
+  border: 1px solid #414247;
+  border-radius: 8px;
+  height: 40px;
+  padding: 0 10px;
+  color: white;
+  font-size: 15px;
+}
+.script-export .mark-toggle {
+  display: flex;
+  border-top: 1px solid #353639;
+  margin-top: 20px;
+  padding-top: 16px;
+  cursor: pointer;
+}
+.script-export input[role="switch"] {
+  appearance: none;
+  background: #4b4c52;
+  border-radius: 20px;
+  width: 42px;
+  padding: 3px;
+  cursor: pointer;
+}
+.script-export input[role="switch"]:before {
+  content: "";
+  display: block;
+  border-radius: 50%;
+  background: white;
+  width: 18px;
+  height: 18px;
+}
+.script-export input[role="switch"]:checked {
+  background: var(--gold);
+}
+.script-export input[role="switch"]:checked:before {
+  transform: translateX(18px);
+  background: #241a0e;
+}
+.script-export .mark-options {
+  display: grid;
+  gap: 14px;
+  margin-top: 16px;
+}
+.script-export .mark-types {
+  display: flex;
+  gap: 4px;
+  background: #101113;
+  padding: 4px;
+  border-radius: 10px;
+}
+.script-export .mark-types button {
+  flex: 1;
+  min-height: 32px;
+  padding: 6px;
+}
+.script-export button[aria-pressed="true"] {
+  background: #343539;
+  color: var(--gold);
+}
+.script-export .logo-file {
+  position: relative;
+  border: 1px dashed #6a6b70;
+  cursor: pointer;
+}
+.script-export .logo-file:focus-within {
+  outline: 2px solid var(--gold);
+}
+.script-export input[type="file"] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.script-export .logo-file img {
+  max-height: 36px;
+  max-width: 100px;
+}
+.script-export .mark-style {
+  display: grid;
+  grid-template-columns: 1fr 1fr 60px;
+  gap: 16px;
+}
+.script-export .mark-style label {
+  min-width: 0;
+}
+.script-export .mark-style input {
+  height: 32px;
+  padding: 2px;
+  cursor: pointer;
+}
+.script-export .tint {
+  display: flex;
+  align-items: center;
+}
+.script-export .tint input {
+  width: auto;
+}
+.script-export footer {
+  padding: 14px 24px;
+  border-top: 1px solid #38393c;
+}
+.script-export footer .primary {
+  background: var(--gold);
+  color: #21180e;
+  padding-inline: 16px;
+}
+.script-export footer .primary:hover:not(:disabled) {
+  background: #ffda9e;
+}
+.script-export [role="alert"] {
+  color: #ffad9c;
+  padding: 6px 20px;
+}
+.script-export.reviewing {
+  width: min(820px, calc(100vw - 16px));
+}
+.script-export .proof {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: #101113;
+}
+.script-export nav {
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+  padding: 4px;
+}
+.script-export nav span {
+  min-width: 120px;
+  text-align: center;
+}
+.script-export .paper {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 14px 16px;
+}
+.script-export canvas {
+  width: 100%;
+  max-width: clamp(230px, calc((94dvh - 240px) * 0.7727), 720px);
+  height: auto;
+  aspect-ratio: 8.5/11;
+  display: block;
+  margin: auto;
+  background: white;
+}
+.script-export .enlarged canvas {
+  width: 1020px;
+  max-width: none;
+}
+@media (max-width: 540px) {
+  .script-export form,
+  .script-export footer,
+  .script-export header {
+    padding: 14px;
+  }
+  .script-export .export-fields {
+    gap: 12px;
+  }
+  .script-export .mark-style {
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .script-export footer button {
+    font-size: 13px;
+    padding-inline: 5px;
+  }
+  .script-export input:is([type="text"], [type="date"]) {
+    font-size: 16px;
+    padding: 0 6px;
+  }
+  .script-export h2 {
+    font-size: 23px;
+  }
+  .script-export.reviewing {
+    height: auto;
+  }
+  .script-export .paper {
+    padding: 0 5px 10px;
+  }
+}
+@media (max-width: 370px) {
+  .script-export .export-fields {
+    grid-template-columns: 1fr;
+  }
+}
+@media print {
+  .script-export[open] {
+    display: none;
+  }
+}

@@ -521,6 +521,22 @@ test("PDF export requires login and rejects invalid page layouts", async (t) => 
   ]) {
     assert.equal((await request("pdf", { pages }, cookie)).status, 400);
   }
+  for (const options of [
+    { cover: { title: " " } },
+    {
+      watermark: {
+        type: "logo",
+        logo: "https://example.com/logo",
+        color: "#000000",
+        opacity: 20,
+        size: 10,
+      },
+    },
+  ])
+    assert.equal(
+      (await request("pdf", { pages: [[]], ...options }, cookie)).status,
+      400,
+    );
 });
 
 test("pre-production records require an existing project and valid character links", async (t) => {
@@ -872,11 +888,62 @@ test(
     await page.keyboard.press("Escape");
     await page.keyboard.press("Control+s");
     await page.getByText("Saved", { exact: true }).waitFor();
-    const download = page.waitForEvent("download", { timeout: 20000 });
     await page.getByTitle("Download PDF").click();
+    const dialog = page.getByRole("dialog");
+    const exportButton = (name) =>
+      dialog.getByRole("button", { name, exact: true });
+    const checkMark = async (name) => {
+      // Sample the reserved bottom-right band on the actual PDF.js canvas.
+      await page.waitForFunction(() => {
+        const canvas = document.querySelector("dialog canvas");
+        if (!canvas || canvas.width <= 300) return false;
+        const { width: w, height: h } = canvas;
+        const pixels = canvas
+          .getContext("2d")
+          .getImageData(w / 2, h * 0.93, w / 2, h * 0.07).data;
+        return pixels.some(
+          (v, i) => i % 4 === 0 && v < 245 && pixels[i + 3] === 255,
+        );
+      });
+      if (process.env.EXPORT_PREVIEW)
+        await dialog
+          .locator("canvas")
+          .screenshot({ path: "../tmp/pdfs/" + name + ".png" });
+    };
+    const review = async () => {
+      await exportButton("Preview PDF").click();
+      await dialog.locator("canvas").waitFor({ timeout: 20000 });
+      await page.waitForFunction(
+        () => document.querySelector("dialog canvas")?.width > 300,
+      );
+    };
+    await dialog.getByLabel("Written by").fill("Mira");
+    await dialog.getByLabel("Directed by").fill("Director");
+    await dialog.getByLabel("Production name").fill("Test Studio");
+    await dialog.getByLabel("Genre").fill("Drama");
+    await dialog.getByRole("switch").check();
+    await dialog.getByLabel("Watermark text").fill("Private copy");
+    if (process.env.EXPORT_PREVIEW)
+      await dialog.screenshot({ path: "../tmp/pdfs/export.png" });
+    await review();
+    await checkMark("cover");
+    await exportButton("Zoom in").click();
+    await exportButton("Fit page").click();
+    await exportButton("Next page").click();
+    await dialog.getByText("Script 1 · 2 / 2").waitFor();
+    await checkMark("short-script");
+    await exportButton("Edit details").click();
+    assert.equal(await dialog.getByLabel("Written by").inputValue(), "Mira");
+    await dialog.getByLabel("Draft version").fill("Revision 2");
+    const rendered = page.waitForResponse((r) => r.url().endsWith("/api/pdf"));
+    await review();
+    const expectedPdf = await (await rendered).body();
+    const download = page.waitForEvent("download", { timeout: 20000 });
+    await exportButton("Download PDF").click();
     const pdf = await download;
     assert.equal(await pdf.failure(), null);
-    checkPdf(await readFile(await pdf.path()), 1);
+    assert.deepEqual(await readFile(await pdf.path()), expectedPdf);
+    checkPdf(expectedPdf, 2);
     if (process.env.NAV_PREVIEW) await pdf.saveAs("../tmp/pdfs/check.pdf");
     const extended = Array.from(
       { length: 95 },
@@ -892,10 +959,20 @@ test(
       preferCSSPageSize: true,
     });
     checkPdf(printedPdf, await printed.count());
-    const second = page.waitForEvent("download", { timeout: 20000 });
     await page.getByTitle("Download PDF").click();
+    await exportButton("Logo").click();
+    await dialog
+      .locator("input[type=file]")
+      .setInputFiles("../client/public/creatorHub_logo.png");
+    await dialog.getByAltText("Selected logo").waitFor();
+    await review();
+    await checkMark("logo-cover");
+    await exportButton("Next page").click();
+    await checkMark("full-script");
+    const second = page.waitForEvent("download", { timeout: 20000 });
+    await exportButton("Download PDF").click();
     const longPdf = await second;
-    checkPdf(await readFile(await longPdf.path()), await printed.count());
+    checkPdf(await readFile(await longPdf.path()), 1 + (await printed.count()));
     if (process.env.NAV_PREVIEW) await longPdf.saveAs("../tmp/pdfs/long.pdf");
     await field("dialogue").fill("We missed it.");
     await page.keyboard.press("Control+s");

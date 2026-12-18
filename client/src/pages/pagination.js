@@ -91,16 +91,26 @@ export function paginate(scenes) {
   }
   return pages;
 }
-export async function downloadPdf(pages, name) {
+export async function generatePdf(options, signal) {
   const response = await fetch("/api/pdf", {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-CreatorHub": "1" },
-    body: JSON.stringify({ pages }),
+    body: JSON.stringify(options),
+    signal,
   });
   if (!response.ok)
-    throw new Error((await response.json()).error || "Export failed");
+    throw new Error(
+      (await response.json().catch(() => null))?.error ||
+        "Export failed. Try a smaller logo or script.",
+    );
+  return response.blob();
+}
+export async function downloadPdf(pages, name) {
+  savePdf(await generatePdf({ pages }), name);
+}
+export function savePdf(blob, name) {
   const link = document.createElement("a");
-  link.href = URL.createObjectURL(await response.blob());
+  link.href = URL.createObjectURL(blob);
   link.download = name.replace(/[^\p{L}\p{N} ._-]/gu, "_") + ".pdf";
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);

@@ -10,9 +10,41 @@ const lines = z
   )
   .max(54);
 const pages = z.array(lines).min(1).max(500);
+const field = z.string().trim().max(120);
+const coverSchema = z.object({
+  title: field.min(1),
+  writer: field,
+  director: field,
+  genre: field,
+  production: field,
+  draft: field,
+  date: z.union([z.literal(""), z.iso.date()]),
+});
+const style = {
+  size: z.number().int().min(8).max(28),
+  color: z.string().regex(/^#[\da-f]{6}$/i),
+  opacity: z.number().int().min(5).max(100),
+};
+const watermarkSchema = z.discriminatedUnion("type", [
+  z.object({ ...style, type: z.literal("text"), text: field.min(1).max(48) }),
+  z.object({
+    ...style,
+    type: z.literal("logo"),
+    logo: z
+      .string()
+      .max(600000)
+      .regex(/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]+=*$/),
+  }),
+]);
 let running = false;
 export async function exportPdf(req, res) {
-  const doc = pages.parse(req.body.pages);
+  const doc = z
+    .object({
+      pages,
+      cover: coverSchema.optional(),
+      watermark: watermarkSchema.optional(),
+    })
+    .parse(req.body);
   if (running)
     return res
       .status(429)
@@ -33,12 +65,98 @@ export async function exportPdf(req, res) {
     );
     const page = await browser.newPage();
     await page.setContent(
-      '<style>@page{size:letter;margin:0}body{margin:0}section{position:relative;break-after:page;height:11in;font:12pt/12pt "Courier New",monospace;white-space:pre}section:last-child{break-after:auto}div{position:absolute}</style>',
+      `<style>
+        @page{size:letter;margin:0}
+        body{margin:0;-webkit-print-color-adjust:exact}
+        section{position:relative;break-after:page;width:8.5in;height:11in;overflow:hidden;font:12pt/12pt "Courier New",monospace;white-space:pre}
+        section:last-child{break-after:auto}
+        div{position:absolute}
+        article{position:absolute;inset:1in 1in 2.2in;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:22pt;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
+        article>*{max-width:100%}
+        h1{margin:0;font-size:23pt;line-height:1.2;text-transform:uppercase}
+        small{display:block;font:10pt/1.6 "Courier New",monospace;color:#555}
+        aside{position:absolute;bottom:1.15in;left:1in;right:1in;line-height:1.4;white-space:normal;overflow-wrap:anywhere}
+        footer{position:absolute;bottom:.23in;right:.55in;height:.5in;max-width:3.5in;display:flex;align-items:center;font-weight:bold;line-height:1;white-space:nowrap}
+        footer img{max-height:100%;max-width:3.5in;object-fit:contain}
+      </style>`,
     );
-    await page.evaluate((pages) => {
+    await page.evaluate(async ({ pages, cover, watermark }) => {
+      let logo;
+      if (watermark?.type === "logo") {
+        logo = new Image();
+        logo.src = watermark.logo;
+        await logo.decode();
+      }
+      function add(parent, tag, text = "") {
+        const node = document.createElement(tag);
+        node.textContent = text;
+        parent.append(node);
+        return node;
+      }
+      function newSheet() {
+        const sheet = add(document.body, "section");
+        if (watermark) {
+          const mark = add(sheet, "footer");
+          mark.style.opacity = String(watermark.opacity / 100);
+          if (logo) {
+            const img = logo.cloneNode();
+            img.style.height = watermark.size + "pt";
+            mark.append(img);
+          } else {
+            mark.style.color = watermark.color;
+            mark.textContent = watermark.text;
+            mark.style.fontSize = watermark.size + "pt";
+            if (mark.scrollWidth > mark.clientWidth)
+              mark.style.fontSize =
+                (watermark.size * mark.clientWidth) / mark.scrollWidth + "pt";
+          }
+        }
+        return sheet;
+      }
+      if (cover) {
+        const sheet = newSheet();
+        const credits = add(sheet, "article");
+        add(credits, "h1", cover.title);
+        for (const [label, value] of [
+          ["Written by", cover.writer],
+          ["Directed by", cover.director],
+          ["Genre", cover.genre],
+          ["Production", cover.production],
+        ]) {
+          if (!value) continue;
+          const line = add(credits, "span");
+          add(line, "small", label);
+          line.append(value);
+        }
+        const details = add(sheet, "aside");
+        if (cover.draft) add(details, "strong", cover.draft);
+        if (cover.date)
+          add(
+            details,
+            "time",
+            new Date(cover.date).toLocaleDateString("en-GB", {
+              day: "numeric",
+              month: "long",
+              year: "numeric",
+              timeZone: "UTC",
+            }),
+          ).style.display = "block";
+        // Keep long credits above the draft and date, even for unbroken names.
+        credits.style.bottom =
+          sheet.clientHeight - details.offsetTop + 22 + "px";
+        const items = [...credits.children];
+        const height = () =>
+          items.reduce((sum, node) => sum + node.offsetHeight, 0) +
+          (items.length - 1) * parseFloat(getComputedStyle(credits).gap);
+        if (height() > credits.clientHeight) {
+          credits.style.gap = "9pt";
+          items[0].style.fontSize = "18pt";
+          for (let pt = 11; pt >= 7 && height() > credits.clientHeight; pt--)
+            credits.style.fontSize = pt + "pt";
+        }
+      }
       pages.forEach((rows, i) => {
-        const sheet = document.createElement("section");
-        document.body.append(sheet);
+        const sheet = newSheet();
         function place(text, left, top, bold) {
           const el = document.createElement("div");
           el.textContent = text;
@@ -55,7 +173,10 @@ export async function exportPdf(req, res) {
         );
       });
     }, doc);
-    const buffer = await page.pdf({ preferCSSPageSize: true });
+    const buffer = await page.pdf({
+      preferCSSPageSize: true,
+      printBackground: true,
+    });
     res.type("application/pdf").send(buffer);
   } catch {
     res.status(503).json({
