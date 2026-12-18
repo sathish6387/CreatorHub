@@ -8,3 +8,5 @@ backups/
 tmp/
 release/
 client/.covers/
+.vercel/
+node_modules/

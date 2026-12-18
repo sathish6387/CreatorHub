@@ -1,0 +1,15 @@
+.env*
+**/.env*
+**/*.pem
+**/*.key
+**/node_modules
+client/dist
+client/.covers
+tmp
+backups
+release
+deploy
+**/*.log
+**/*.archive
+server/*.test.mjs
+server/test.mjs

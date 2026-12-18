@@ -20,13 +20,17 @@ export async function exportPdf(req, res) {
   running = true;
   let browser;
   try {
-    browser = await chromium.launch({
-      channel:
-        process.env.PDF_BROWSER === "chromium"
-          ? undefined
-          : process.env.PDF_BROWSER || "msedge",
-      timeout: 15000,
-    });
+    browser = await chromium.launch(
+      req.app.locals.browserOptions
+        ? await req.app.locals.browserOptions()
+        : {
+            channel:
+              process.env.PDF_BROWSER === "chromium"
+                ? undefined
+                : process.env.PDF_BROWSER || "msedge",
+            timeout: 15000,
+          },
+    );
     const page = await browser.newPage();
     await page.setContent(
       '<style>@page{size:letter;margin:0}body{margin:0}section{position:relative;break-after:page;height:11in;font:12pt/12pt "Courier New",monospace;white-space:pre}section:last-child{break-after:auto}div{position:absolute}</style>',
