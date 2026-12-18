@@ -35,9 +35,9 @@ Use Cast to assign actors to one or more character profiles. Crew records includ
 
 ## Shooting and progress
 
-Open Pre-production and choose a project. Storyboard and Shot list share the same shots. Select a scene, add a description and optionally upload a frame and enter camera details. Use the arrows to reorder shots within a scene. If a scene disappears after a script change, select the removed scene in the storyboard to reassign its shots.
+Open Pre-production and choose Storyboard. Draw a frame or upload a sketch for each shot. Frames follow the scene order in the script. Use the arrows to reorder shots within each scene and Review sequence to step through them. Edit a frame to move it to another scene, including when its original scene was removed. The Shot list tracks completion for the same shots.
 
-Schedule supports one shoot per local calendar date. Pick a date and select one or more scenes and the people needed that day. A wrap time earlier than the general call means the shoot ends the next day. Call sheets use the current directory and scene information. Review the selected people's phone numbers before printing or downloading a PDF. The app does not send the sheet to anyone.
+Schedule supports one shoot per local calendar date. Pick a date and select one or more scenes and the people needed that day. A wrap time earlier than the general call means the shoot ends the next day.
 
 Progress shows the next scheduled shoot, completed shots and scene statuses. Marking shots complete is independent of the scene status. Changing a scene status updates the scene plan and records a screenplay revision.
 
@@ -49,7 +49,7 @@ Click a category under **Budget → Categories** to mark its expenses **Settled*
 
 You can link expenses to a scheduled shoot day and record costs above the budget or category allocation. The overview flags overruns. Category and shoot-day summaries always use the whole ledger. Search and filters narrow the expense list and its CSV export. Removing a shoot day preserves its expenses for reassignment. Deleting the project removes the budget.
 
-Owners and editors can use **Progress → Daily reports** or edit a scheduled shoot day to enter actual start, wrap and production notes. The duration comparison treats earlier wrap times as the following day. Production notes and actual times stay off call sheets. Shared users have no access to the owner's budget.
+Owners and editors can use **Progress → Daily reports** or edit a scheduled shoot day to enter actual start, wrap and production notes. The duration comparison treats earlier wrap times as the following day. Shared users have no access to the owner's budget.
 
 ## Team and feedback
 

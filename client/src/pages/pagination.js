@@ -112,9 +112,6 @@ export async function generatePdf(options, signal) {
     );
   return response.blob();
 }
-export async function downloadPdf(pages, name) {
-  savePdf(await generatePdf({ pages }), name);
-}
 export function savePdf(blob, name) {
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);

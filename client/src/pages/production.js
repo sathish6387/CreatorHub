@@ -1,6 +1,3 @@
-import { wrap } from "./pagination.js";
-import { locationOf } from "../store.js";
-
 export function dateKey(date) {
   return [
     date.getFullYear(),
@@ -64,75 +61,24 @@ export function daySummary(day) {
       : Math.abs(delta) + " min " + (delta > 0 ? "over" : "under") + " plan")
   );
 }
-export function sheetSections(day, scenes, data) {
-  const section = (title, rows) => ({ title, rows });
-  const parts = (...items) => items.filter(Boolean).join(" · ");
-  const assigned = day.sceneIds.map((id) => {
-    const s = scenes.find((scene) => scene.id === id);
-    if (!s) return "Scene unavailable — review schedule";
-    const locations = data.locations
-      .filter((l) => l.sceneIds.includes(id))
-      .map((l) => parts(l.name, l.address));
-    const count = data.shots?.filter((shot) => shot.sceneId === id).length;
-    return parts(
-      sceneName(s),
-      locations.join(", ") || locationOf(s),
-      count && count + " shot" + (count === 1 ? "" : "s"),
-    );
-  });
-  const invited = (p) => day.people.includes(p.id);
-  return [
-    section("Shoot day", [
-      "General call " +
-        day.call +
-        "   /   Wrap " +
-        day.wrap +
-        (day.wrap < day.call ? " (next day)" : ""),
-      day.meeting,
+
+export function frameGroups(scenes, shots) {
+  const groups = new Map(
+    scenes.map((scene) => [
+      scene.id,
+      { id: scene.id, label: sceneName(scene), frames: [] },
     ]),
-    section("Scenes", assigned),
-    section(
-      "Cast",
-      data.cast.filter(invited).map((a) =>
-        parts(
-          a.name,
-          data.characters
-            .filter((c) => a.characterIds.includes(c.id))
-            .map((c) => c.name)
-            .join(", "),
-          a.phone,
-        ),
-      ),
-    ),
-    section(
-      "Crew",
-      data.crew
-        .filter(invited)
-        .map((c) => parts(c.name, c.department, c.role, c.phone)),
-    ),
-    section("Instructions", day.notes ? [day.notes] : []),
-  ].filter((section) => section.rows.length);
-}
-export function callPages(project, date, sections) {
-  const pages = [];
-  let page;
-  function start() {
-    page = [
-      { x: 8, text: "CALL SHEET   /   " + displayDate(date), bold: true },
-    ];
-    pages.push(page);
+  );
+  let removed = 0;
+  for (const shot of shots) {
+    if (!groups.has(shot.sceneId))
+      groups.set(shot.sceneId, {
+        id: shot.sceneId,
+        label: "Removed scene " + ++removed,
+        removed: true,
+        frames: [],
+      });
+    groups.get(shot.sceneId).frames.push(shot);
   }
-  function line(text, bold = false) {
-    if (page.length === 54) start();
-    page.push({ x: 8, text, bold });
-  }
-  start();
-  for (const text of wrap(project, 68)) line(text, true);
-  for (const { title, rows } of sections) {
-    if (page.length > 51) start();
-    line("");
-    line(title.toUpperCase(), true);
-    for (const row of rows) for (const text of wrap(row, 68)) line(text);
-  }
-  return pages;
+  return [...groups.values()];
 }

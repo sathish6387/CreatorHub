@@ -1,14 +1,12 @@
 .production-nav,
-.shoot-bar,
 .shoot-controls,
+.shoot-bar,
 .shot-actions,
 .shot-copy label,
 .shoot-calendar header,
 .shoot-day,
 .progress-line,
 .shoot-metrics,
-.call-sheet header,
-.shot-frame,
 .production .shoot-bar label {
   display: flex;
   align-items: center;
@@ -116,14 +114,12 @@
 }
 .shoot-controls,
 .shoot-bar,
-.shoot-day,
-.call-sheet header {
+.shoot-day {
   flex-wrap: wrap;
 }
 .shoot-bar,
 .shoot-day,
-.shoot-calendar header,
-.call-sheet header {
+.shoot-calendar header {
   justify-content: space-between;
 }
 .shoot-bar {
@@ -149,35 +145,11 @@
   gap: 18px;
   grid-template-columns: minmax(0, 1fr);
 }
-.shot-grid[data-view="board"] {
-  grid-template-columns: repeat(auto-fill, minmax(min(310px, 100%), 1fr));
-}
 .shot-grid article {
   border: 1px solid var(--rule);
   border-radius: 16px;
   overflow: hidden;
   background: #1b1c1e;
-}
-.shot-frame {
-  aspect-ratio: 16/9;
-  overflow: hidden;
-  width: 100%;
-  justify-content: center;
-  color: var(--muted);
-  background: linear-gradient(145deg, #282b2b, #17181a);
-}
-.shot-frame img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .shot-frame img {
-    transition: transform 0.35s ease;
-  }
-  .shot-frame:hover img {
-    transform: scale(1.035);
-  }
 }
 .shot-copy {
   padding: 18px;
@@ -209,40 +181,13 @@
   gap: 6px;
 }
 .shot-actions button,
-.shoot-calendar header button,
-.full-frame button {
+.shoot-calendar header button {
   padding: 12px;
   background: #ffffff0b;
   border-radius: 10px;
 }
 .shot-actions button:last-child {
   margin-left: auto;
-}
-.full-frame {
-  margin: auto;
-  max-width: 94vw;
-  background: #131416;
-  color: white;
-  padding: 12px;
-  border-radius: 14px;
-}
-.full-frame img {
-  max-height: 74dvh;
-  margin: auto;
-}
-.full-frame p {
-  padding: 12px;
-  max-width: 75ch;
-  overflow-wrap: anywhere;
-}
-.full-frame button {
-  position: absolute;
-  right: 18px;
-  top: 18px;
-  background: #111c;
-}
-.full-frame::backdrop {
-  background: #000d;
 }
 .schedule-layout {
   display: grid;
@@ -314,32 +259,6 @@
 .shoot-day[aria-pressed="true"] {
   color: var(--gold);
 }
-.call-sheet {
-  background: #faf8f2;
-  color: #242322;
-  max-width: 900px;
-  margin: auto;
-  padding: clamp(20px, 5vw, 70px);
-  border-radius: 8px;
-}
-.call-sheet header {
-  border-bottom: 2px solid;
-  padding-bottom: 18px;
-}
-.call-sheet h3 {
-  font-weight: 650;
-  letter-spacing: 0.09em;
-  font-size: 12px;
-  text-transform: uppercase;
-  margin: 24px 0 8px;
-  break-after: avoid;
-}
-.call-sheet section p {
-  white-space: pre-wrap;
-  padding: 8px 0;
-  border-bottom: 1px solid #17171722;
-  break-inside: avoid;
-}
 .shoot-metrics {
   align-items: stretch;
   margin: 24px 0 40px;
@@ -389,11 +308,6 @@
     gap: 0;
     text-align: center;
   }
-  .production-nav:has(a:nth-child(7)) a:last-child {
-    grid-column: 1/-1;
-    background: #ffffff06;
-    border-radius: 8px;
-  }
   .schedule-layout,
   .shot-grid[data-view="shots"] .shot-copy {
     grid-template-columns: minmax(0, 1fr);
@@ -412,33 +326,5 @@
   }
   .production .shoot-controls > * {
     padding-inline: 10px;
-  }
-}
-@media print {
-  body:has(.call-sheet),
-  body:has(.call-sheet) :is(#root, .workspace, .shell, .content, .production) {
-    background: white !important;
-    color: black !important;
-    width: 100% !important;
-    max-width: none !important;
-    margin: 0 !important;
-    padding: 0 !important;
-    overflow: visible !important;
-    min-height: 0 !important;
-  }
-  body:has(.call-sheet)
-    :is(
-      .hub-header,
-      .page-tools,
-      .production-nav,
-      .production > :not(.call-sheet)
-    ) {
-    display: none !important;
-  }
-  .call-sheet {
-    background: white;
-    max-width: none;
-    padding: 0.7in;
-    font-size: 11pt;
   }
 }

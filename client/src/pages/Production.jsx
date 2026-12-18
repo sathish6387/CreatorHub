@@ -8,15 +8,13 @@ import {
   FiArrowLeft,
   FiArrowRight,
   FiTrash2,
-  FiDownload,
-  FiPrinter,
-  FiImage,
   FiX,
 } from "react-icons/fi";
 import { write } from "../api";
 import { loadScenes, record, script } from "../store";
 import ProjectImage from "../components/ProjectImage";
-import { downloadPdf } from "./pagination";
+import Storyboard from "./Storyboard";
+import Drawing from "./Drawing";
 import {
   dateKey,
   daySummary,
@@ -24,17 +22,15 @@ import {
   monthGrid,
   sceneName,
   swapShot,
-  sheetSections,
-  callPages,
   isShot,
 } from "./production.js";
 
-function EditPlan({ item, scenes, data, close, commit, busy, error }) {
+function EditPlan({ visual, item, scenes, data, close, commit, busy, error }) {
   const ref = useRef(null);
   const [image, setImage] = useState(item.image);
   const [upload, setUpload] = useState(false);
   const day = !!item.date;
-  const noun = day ? "shoot day" : "shot";
+  const noun = day ? "shoot day" : visual ? "frame" : "shot";
   useEffect(() => {
     const dialog = ref.current;
     dialog.showModal();
@@ -53,6 +49,8 @@ function EditPlan({ item, scenes, data, close, commit, busy, error }) {
       row.people = fields.getAll("people");
     } else {
       row.image = image;
+      if (visual && image && !row.description.trim())
+        row.description = "Untitled shot";
       row.done = !!item.done;
     }
     commit(row);
@@ -79,7 +77,7 @@ function EditPlan({ item, scenes, data, close, commit, busy, error }) {
   return (
     <dialog
       ref={ref}
-      className="prep-dialog shoot-dialog"
+      className={"prep-dialog shoot-dialog" + (visual ? " visual-editor" : "")}
       aria-labelledby="plan-title"
       onCancel={(e) => {
         e.preventDefault();
@@ -153,9 +151,6 @@ function EditPlan({ item, scenes, data, close, commit, busy, error }) {
               {checks("Scenes", scenes, "sceneIds")}
               {!!data.cast.length && checks("Cast", data.cast, "people")}
               {!!data.crew.length && checks("Crew", data.crew, "people")}
-              <small>
-                The call sheet includes phone numbers for selected people.
-              </small>
               <label className="prep-field">
                 Instructions
                 <textarea
@@ -166,9 +161,6 @@ function EditPlan({ item, scenes, data, close, commit, busy, error }) {
               </label>
               <fieldset className="shoot-log">
                 <legend>Production report</legend>
-                <small>
-                  Actual times and internal notes stay off the call sheet.
-                </small>
                 <div className="time-pair">
                   <label className="prep-field">
                     Actual start
@@ -218,17 +210,25 @@ function EditPlan({ item, scenes, data, close, commit, busy, error }) {
                   ))}
                 </select>
               </label>
-              <ProjectImage
-                photoLabel="Storyboard frame"
-                onBusy={setUpload}
-                image={image}
-                onChange={setImage}
-              />
+              {visual ? (
+                <Drawing
+                  initial={item.image}
+                  onChange={setImage}
+                  onBusy={setUpload}
+                />
+              ) : (
+                <ProjectImage
+                  photoLabel="Storyboard frame"
+                  onBusy={setUpload}
+                  image={image}
+                  onChange={setImage}
+                />
+              )}
               <label className="prep-field">
                 Shot description
                 <textarea
                   name="description"
-                  required
+                  required={!visual}
                   maxLength={1500}
                   defaultValue={item.description}
                 />
@@ -334,7 +334,7 @@ export default function Production({ project, view, title, initial }) {
   const [pending, filter] = useState(false);
   const [toggling, setToggling] = useState(null);
   const [selected, select] = useState("");
-  const [zoom, show] = useState(null);
+
   const today = dateKey(new Date());
   const { days, shots } = data;
   const ordered = [...days].sort((a, b) => a.date.localeCompare(b.date));
@@ -342,13 +342,11 @@ export default function Production({ project, view, title, initial }) {
   const [date, pick] = useState(
     () => upcoming?.date || ordered.at(-1)?.date || today,
   );
-  const active =
-    ordered.find((d) => d.id === params.get("day")) ||
-    upcoming ||
-    ordered.at(-1);
-  const planned = ordered.find((d) => d.date === date);
-  const sections = active ? sheetSections(active, scenes, data) : [];
-  const board = view === "board" || view === "shots";
+  const planned = ordered.find((d) => d.date === (params.get("date") || date));
+  const pickDay = (key) => {
+    pick(key);
+    if (params.has("date")) setParams({ view: "schedule" }, { replace: true });
+  };
   const sceneId = selected || scenes[0].id;
   const sceneIds = new Set(scenes.map((s) => s.id));
   const missing = [
@@ -359,7 +357,7 @@ export default function Production({ project, view, title, initial }) {
   const list = shots.filter((s) => s.sceneId === sceneId);
   const finished = scenes.filter(isShot).length;
   const recorded = shots.filter((s) => s.done).length;
-  const sheetLink = (day) => "?view=calls&day=" + encodeURIComponent(day.id);
+  const scheduleLink = (day) => "?view=schedule&date=" + day.date;
   function open(value) {
     report("");
     edit(value);
@@ -400,7 +398,9 @@ export default function Production({ project, view, title, initial }) {
           throw new Error(
             "This date already has a shoot. Edit that day to add scenes.",
           );
-      } else if (row && !row.description.trim())
+      } else if (row && view === "board" && !item.id && !row.image)
+        throw new Error("Draw or upload a frame before saving.");
+      else if (row && !row.description.trim())
         throw new Error("Describe the shot.");
       const next = !item.id
         ? [...data[key], row]
@@ -408,8 +408,16 @@ export default function Production({ project, view, title, initial }) {
           ? data[key].map((r) => (r.id === item.id ? row : r))
           : data[key].filter((r) => r.id !== item.id);
       await store({ ...data, [key]: next });
-      if (item.date && row) pick(row.date);
-      if (!item.date) select(row?.sceneId || "");
+      if (item.date && row) pickDay(row.date);
+      if (!item.date && row && (view === "shots" || selected))
+        select(row.sceneId);
+      if (
+        !item.date &&
+        !row &&
+        !sceneIds.has(selected) &&
+        !next.some((s) => s.sceneId === selected)
+      )
+        select("");
       edit(null);
     });
   }
@@ -429,10 +437,10 @@ export default function Production({ project, view, title, initial }) {
     });
   }
   const hints = {
-    board: "Arrange frames in shooting order for each scene.",
+    board: "Sketch or upload each shot in story order.",
     shots: "Plan camera setups and mark each shot as you finish.",
     schedule: "Pick a date to assign scenes, cast and crew.",
-    calls: "Review the day’s instructions before sharing a PDF.",
+
     progress: "Track shooting progress and update scene status.",
   };
   return (
@@ -442,14 +450,14 @@ export default function Production({ project, view, title, initial }) {
           <h1 className="max-w-6xl">{title}</h1>
           <p>{hints[view]}</p>
         </div>
-        {board && (
+        {(view === "shots" || view === "board") && (
           <button
             className="gold"
             disabled={busy}
             onClick={() => open({ sceneId })}
           >
             <FiPlus />
-            Add shot
+            {view === "board" ? "Add frame" : "Add shot"}
           </button>
         )}
         {view === "schedule" && (
@@ -467,29 +475,6 @@ export default function Production({ project, view, title, initial }) {
             )}
           </button>
         )}
-        {view === "calls" && active && (
-          <div className="shoot-controls">
-            <button className="glass" onClick={() => window.print()}>
-              <FiPrinter />
-              Print
-            </button>
-            <button
-              className="gold"
-              disabled={busy}
-              onClick={() =>
-                run(() =>
-                  downloadPdf(
-                    callPages(project.name, active.date, sections),
-                    project.name.slice(0, 80) + " Call sheet " + active.date,
-                  ),
-                )
-              }
-            >
-              <FiDownload />
-              Download PDF
-            </button>
-          </div>
-        )}
         {view === "progress" && (
           <Link className="glass" to={"/projects/" + project.id + "/scenes"}>
             Manage scenes
@@ -497,7 +482,20 @@ export default function Production({ project, view, title, initial }) {
         )}
       </div>
       {!item && error && <p role="alert">{error}</p>}
-      {board && (
+      {view === "board" && (
+        <Storyboard
+          scenes={scenes}
+          shots={shots}
+          selected={selected}
+          select={select}
+          open={open}
+          busy={busy}
+          move={(id, step) =>
+            run(() => store({ ...data, shots: swapShot(shots, id, step) }))
+          }
+        />
+      )}
+      {view === "shots" && (
         <>
           <div className="shoot-bar">
             <select
@@ -530,21 +528,6 @@ export default function Production({ project, view, title, initial }) {
           <div className="shot-grid" data-view={view}>
             {list.map((s, i) => (
               <article key={s.id}>
-                {view === "board" &&
-                  (s.image ? (
-                    <button
-                      className="shot-frame"
-                      aria-label={"Enlarge frame " + (i + 1)}
-                      onClick={() => show(s)}
-                    >
-                      <img src={s.image} alt={s.description} />
-                    </button>
-                  ) : (
-                    <button className="shot-frame" onClick={() => open(s)}>
-                      <FiImage />
-                      Upload frame
-                    </button>
-                  ))}
                 <div className="shot-copy">
                   <label>
                     <input
@@ -612,13 +595,17 @@ export default function Production({ project, view, title, initial }) {
       {view === "schedule" && (
         <div className="schedule-layout">
           <div>
-            <Calendar date={date} days={days} select={pick} />
-            <button className="calendar-today" onClick={() => pick(today)}>
+            <Calendar
+              date={planned?.date || date}
+              days={days}
+              select={pickDay}
+            />
+            <button className="calendar-today" onClick={() => pickDay(today)}>
               Today
             </button>
           </div>
           <div>
-            <h2>{displayDate(date)}</h2>
+            <h2>{displayDate(planned?.date || date)}</h2>
             {planned ? (
               <div className="day-info">
                 <p>
@@ -637,7 +624,17 @@ export default function Production({ project, view, title, initial }) {
                       : "Scene unavailable — edit this day"}
                   </p>
                 ))}
-                <Link to={sheetLink(planned)}>View call sheet →</Link>
+                {planned.notes && (
+                  <p className="whitespace-pre-wrap">{planned.notes}</p>
+                )}
+                {planned.people.length > 0 && (
+                  <p>
+                    {[...data.cast, ...data.crew]
+                      .filter((p) => planned.people.includes(p.id))
+                      .map((p) => p.name)
+                      .join(", ")}
+                  </p>
+                )}
               </div>
             ) : (
               <p>No shoot scheduled for this date.</p>
@@ -647,8 +644,8 @@ export default function Production({ project, view, title, initial }) {
               <button
                 key={d.id}
                 className="shoot-day"
-                aria-pressed={date === d.date}
-                onClick={() => pick(d.date)}
+                aria-pressed={planned?.id === d.id}
+                onClick={() => pickDay(d.date)}
               >
                 <span>{displayDate(d.date)}</span>
                 <span>
@@ -660,47 +657,6 @@ export default function Production({ project, view, title, initial }) {
           </div>
         </div>
       )}
-      {view === "calls" &&
-        (active ? (
-          <>
-            <div className="shoot-bar">
-              <select
-                aria-label="Call sheet date"
-                value={active.id}
-                onChange={(e) =>
-                  setParams({ view: "calls", day: e.target.value })
-                }
-              >
-                {ordered.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {displayDate(d.date)}
-                  </option>
-                ))}
-              </select>
-              <button onClick={() => open(active)}>Edit shoot day</button>
-            </div>
-            <article className="call-sheet">
-              <header>
-                <h2>{project.name}</h2>
-                <p>Call sheet · {displayDate(active.date)}</p>
-              </header>
-              {sections.map((section) => (
-                <section key={section.title}>
-                  <h3>{section.title}</h3>
-                  {section.rows.map((text, i) => (
-                    <p key={i}>{text}</p>
-                  ))}
-                </section>
-              ))}
-            </article>
-          </>
-        ) : (
-          <p className="prep-empty">
-            <Link to="?view=schedule">
-              Schedule a shoot day to create a call sheet →
-            </Link>
-          </p>
-        ))}
       {view === "progress" && (
         <>
           <div className="shoot-metrics">
@@ -718,7 +674,7 @@ export default function Production({ project, view, title, initial }) {
               Shots complete
               <progress value={recorded} max={shots.length || 1} />
             </Link>
-            <Link to={upcoming ? sheetLink(upcoming) : "?view=schedule"}>
+            <Link to={upcoming ? scheduleLink(upcoming) : "?view=schedule"}>
               <strong>
                 {upcoming ? displayDate(upcoming.date) : "Unscheduled"}
               </strong>
@@ -790,7 +746,7 @@ export default function Production({ project, view, title, initial }) {
                   <div>
                     {dates.length
                       ? dates.map((d) => (
-                          <Link key={d.id} to={sheetLink(d)}>
+                          <Link key={d.id} to={scheduleLink(d)}>
                             {displayDate(d.date)}
                           </Link>
                         ))
@@ -813,31 +769,14 @@ export default function Production({ project, view, title, initial }) {
             })}
         </>
       )}
-      {zoom && <Frame shot={zoom} close={() => show(null)} />}
+
       {item && (
         <EditPlan
+          visual={view === "board"}
           {...{ item, scenes, data, commit, busy, error }}
           close={() => open(null)}
         />
       )}
     </section>
-  );
-}
-
-function Frame({ shot, close }) {
-  const ref = useRef(null);
-  useEffect(() => {
-    const el = ref.current;
-    el.showModal();
-    return () => el.close();
-  }, []);
-  return (
-    <dialog className="full-frame" ref={ref} onCancel={close}>
-      <button onClick={close} aria-label="Close frame">
-        <FiX />
-      </button>
-      <img src={shot.image} alt={shot.description} />
-      <p>{shot.description}</p>
-    </dialog>
   );
 }

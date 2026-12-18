@@ -5,8 +5,7 @@ import {
   monthGrid,
   daySummary,
   swapShot,
-  sheetSections,
-  callPages,
+  frameGroups,
 } from "../client/src/pages/production.js";
 
 test("budget arithmetic preserves fractional amounts and distinguishes unpaid expenses", () => {
@@ -71,44 +70,21 @@ test("moving a shot only swaps frames belonging to its own scene", () => {
   assert.equal(shots[0].id, "a");
 });
 
-test("call sheets flag missing scenes and overnight wraps and omit unassigned contacts", () => {
-  const sections = sheetSections(
-    {
-      sceneIds: ["deleted"],
-      people: ["one"],
-      meeting: "Gate",
-      call: "19:00",
-      wrap: "01:00",
-    },
-    [],
-    {
-      cast: [],
-      crew: [
-        { id: "one", name: "Jay", phone: "123" },
-        { id: "two", name: "Sam", phone: "456" },
-      ],
-    },
-  );
-  const body = sections.flatMap((s) => s.rows).join("\n");
-  assert.match(body, /next day/);
-  assert.match(body, /Scene unavailable/);
-  assert.match(body, /Jay · 123/);
-  assert.doesNotMatch(body, /Sam|456/);
-});
-
-test("multi-page call sheets keep the date and all crew rows", () => {
-  const rows = Array.from({ length: 140 }, (_, i) => "Person " + i);
-  const pages = callPages("Train", "2028-02-29", [{ title: "Crew", rows }]);
-  assert.ok(pages.length > 2);
-  for (const page of pages) {
-    assert.ok(page.length <= 54);
-    assert.match(page[0].text, /29 Feb 2028/);
-  }
+test("storyboard follows screenplay order, preserves frame order and keeps orphaned frames accessible", () => {
+  const scenes = [
+    { id: "b", title: "Arrival" },
+    { id: "a", title: "Return" },
+  ];
+  const shots = [
+    { id: 1, sceneId: "a" },
+    { id: 2, sceneId: "b" },
+    { id: 3, sceneId: "a" },
+    { id: 4, sceneId: "removed" },
+  ];
+  const groups = frameGroups(scenes, swapShot(shots, 3, -1));
   assert.deepEqual(
-    pages
-      .flat()
-      .map((row) => row.text)
-      .filter((text) => text.startsWith("Person")),
-    rows,
+    groups.map((g) => g.frames.map((f) => f.id)),
+    [[2], [3, 1], [4]],
   );
+  assert.ok(groups[2].removed);
 });

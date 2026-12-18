@@ -1140,27 +1140,48 @@ test(
       page.locator(".production-nav").getByText(name, { exact: true }).click();
     await tool("Storyboard");
     const sceneSelect = page.getByLabel("Select scene", { exact: true });
-    await sceneSelect.selectOption({ index: 1 });
+    await sceneSelect.selectOption({ index: 2 });
     for (const description of ["Train arrives", "Passengers leave"]) {
-      await button("Add shot").click();
+      await button("Add frame").click();
       await modal.getByLabel("Shot description").fill(description);
       await modal.getByLabel("Lens").fill("35 mm");
       if (description === "Train arrives") {
         await modal
-          .getByLabel("Storyboard frame")
+          .getByLabel("Storyboard frame", { exact: true })
           .setInputFiles("../client/public/frame.jpg");
-        await modal.getByLabel("Remove image").waitFor();
+        await modal.getByText(/Draw on the frame/).waitFor();
+      } else {
+        const canvas = modal.getByLabel("Draw storyboard frame");
+        await canvas.evaluate((el) => el.scrollIntoView({ block: "center" }));
+        const bounds = await canvas.boundingBox();
+        await page.mouse.move(bounds.x + 50, bounds.y + bounds.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(
+          bounds.x + 180,
+          bounds.y + bounds.height / 2 + 60,
+          { steps: 8 },
+        );
+        await page.mouse.up();
+        assert.ok(await button("Undo").isEnabled());
+        if (process.env.BOARD_PREVIEW)
+          await modal.screenshot({ path: "../tmp/drawing.png" });
       }
       await saveProfile();
     }
     await button("Move shot 2 earlier").click();
     await prep
-      .locator(".shot-grid article")
+      .locator(".frame-grid article")
       .first()
       .getByText("Passengers leave")
       .waitFor();
     await button("Enlarge frame 2").click();
+    await button("Previous frame").click();
+    await prep.getByText("Frame 1 of 2").waitFor();
+    await page.keyboard.press("ArrowRight");
+    await prep.getByText("Frame 2 of 2").waitFor();
     await button("Close frame").click();
+    if (process.env.BOARD_PREVIEW)
+      await prep.screenshot({ path: "../tmp/board.png" });
     await tool("Shot list");
     await prep.getByLabel("Shot 1", { exact: true }).check();
     await prep.getByText("1 of 2 shots complete").waitFor();
@@ -1175,23 +1196,13 @@ test(
     await modal.getByLabel("Actual wrap").fill("18:45");
     await modal.getByLabel("Production notes").fill("Pickup required");
     await saveProfile();
-    await prep.getByText(/View call sheet/).click();
     await page.reload();
-    const sheet = page.locator(".call-sheet");
-    for (const match of [
-      /South gate/,
-      /Bring rain covers/,
-      /Jay/,
-      /Station Road/,
-      /2 shots/,
-    ])
-      await sheet.getByText(match).waitFor();
-    assert.doesNotMatch(await sheet.innerText(), /Sam/);
-    assert.doesNotMatch(await sheet.innerText(), /Pickup required/);
-    const sheetDownload = page.waitForEvent("download", { timeout: 20000 });
-    await button("Download PDF").click();
-    checkPdf(await readFile(await (await sheetDownload).path()), 1);
-    checkPdf(await page.pdf({ preferCSSPageSize: true }), 1);
+    await prep.getByText("South gate").waitFor();
+    await prep.getByText("Bring rain covers.").waitFor();
+    assert.doesNotMatch(
+      await page.locator(".production-nav").innerText(),
+      /Call sheets/i,
+    );
     await tool("Progress");
     await prep.getByText("Pickup required").waitFor();
     await prep.getByText(/30 min over plan/).waitFor();
@@ -1289,7 +1300,6 @@ test(
       "Schedule",
       "Storyboard",
       "Shot list",
-      "Call sheets",
       "Progress",
     ]) {
       await tool(name);
@@ -1301,15 +1311,16 @@ test(
     }
     await page.setViewportSize({ width: 1440, height: 860 });
     await tool("Storyboard");
-    await sceneSelect.selectOption({ index: 1 });
+    await sceneSelect.selectOption({ index: 2 });
     await prep
-      .locator(".shot-grid article")
+      .locator(".frame-grid article")
       .first()
       .getByText("Passengers leave")
       .waitFor();
-    await button("Edit shot 1").click();
+    assert.equal(await prep.locator(".frame-art img").count(), 2);
+    await button("Edit frame 1").click();
     page.once("dialog", (d) => d.accept());
-    await button("Delete shot").click();
+    await button("Delete frame").click();
     await modal.waitFor({ state: "detached" });
     await tool("Schedule");
     await button("Edit shoot day").click();
@@ -1322,8 +1333,7 @@ test(
     page.once("dialog", (d) => d.accept());
     await modal.getByRole("button", { name: "Delete", exact: true }).click();
     await prep.getByText("No expenses recorded.").waitFor();
-    await tool("Call sheets");
-    await prep.getByText(/Schedule a shoot day/).waitFor();
+
     await page.getByText("New project", { exact: true }).click();
     await page.fill("[name=name]", "Screen test");
     await page.locator("form button[type=submit]").click();

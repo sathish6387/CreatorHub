@@ -227,7 +227,6 @@ export default function Prep({ project }) {
     board: "Storyboard",
     shots: "Shot list",
     schedule: "Schedule",
-    calls: "Call sheets",
     progress: "Progress",
     ...(!access() ? { budget: "Budget" } : {}),
   };
