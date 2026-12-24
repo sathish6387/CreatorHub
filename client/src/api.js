@@ -10,8 +10,9 @@ let queue = Promise.resolve();
 export function account() {
   return current?.user;
 }
-export function getData(key, fallback) {
-  return current?.data[key.replace("creatorhub:", "")] ?? fallback;
+export function getData(key, fallback, episodeId) {
+  const stored = current?.data[key.replace("creatorhub:", "")];
+  return (episodeId ? stored?.byEpisode?.[episodeId] : stored) ?? fallback;
 }
 export async function request(path, method = "GET", body, signal) {
   let response;
@@ -83,13 +84,35 @@ export async function logout() {
   current = null;
   location.replace("/");
 }
-export function write(storageKey, value) {
+export function write(storageKey, value, episodeId) {
   const key = storageKey.replace("creatorhub:", "");
-  return commit("workspace/" + key, "PUT", value, (data, result) => {
-    data[key] =
-      result.series ??
-      (result.activity ? { ...value, ...result.activity } : value);
-  });
+  return commit(
+    "workspace/" + key,
+    "PUT",
+    value,
+    (data, result) => {
+      if (episodeId) {
+        const container = (data[key] ??= { byEpisode: {} });
+        container.byEpisode[episodeId] = value;
+        return;
+      }
+      data[key] =
+        result.series ??
+        (result.activity ? { ...value, ...result.activity } : value);
+      if (key.startsWith("script:") && data[key].episodes) {
+        const keep = new Set([
+          "legacy",
+          ...data[key].episodes.map((e) => e.id),
+        ]);
+        for (const prefix of ["prep:", "budget:"]) {
+          const buckets = data[prefix + key.slice(7)]?.byEpisode;
+          for (const id of Object.keys(buckets || {}))
+            if (!keep.has(id)) delete buckets[id];
+        }
+      }
+    },
+    episodeId,
+  );
 }
 export function deleteProject(id) {
   return commit("projects/" + id, "DELETE", undefined, (data) => {
@@ -102,13 +125,14 @@ export function deleteProject(id) {
     delete data["pdf:" + id];
   });
 }
-function commit(path, method, value, apply) {
+function commit(path, method, value, apply, episodeId) {
   const workspace = current;
   const task = queue.then(async () => {
     if (!workspace || workspace !== current) throw new Error("Sign in again.");
     const result = await request(path, method, {
       account: workspace.user.id,
       version: workspace.version,
+      episodeId,
       value,
     });
     workspace.version = result.version;

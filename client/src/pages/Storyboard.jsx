@@ -81,6 +81,7 @@ function Review({ frames, start, close }) {
 
 export default function Storyboard({
   projectId,
+  episodeId,
   saveImages,
   scenes,
   shots,
@@ -224,6 +225,7 @@ export default function Storyboard({
       {targets && (
         <GenerateFrames
           projectId={projectId}
+          episodeId={episodeId}
           items={targets}
           save={saveImages}
           close={() => generate(null)}

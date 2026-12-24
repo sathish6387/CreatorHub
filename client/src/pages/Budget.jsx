@@ -288,9 +288,9 @@ function Entry({ item, data, days, save, close }) {
   );
 }
 
-export default function Budget({ project, days }) {
+export default function Budget({ project, days, episode }) {
   const key = "budget:" + project.id;
-  const [data, setData] = useState(() => read(key, blank));
+  const [data, setData] = useState(() => read(key, blank, episode?.id));
   const [item, edit] = useState(null);
   const [query, search] = useState("");
   const [category, choose] = useState("");
@@ -343,7 +343,7 @@ export default function Budget({ project, days }) {
     )
     .sort((a, b) => b.date.localeCompare(a.date));
   async function save(next, keepFilters = false) {
-    await write(key, next);
+    await write(key, next, episode?.id);
     setData(next);
     setPaymentError("");
     if (keepFilters) return;
@@ -383,6 +383,7 @@ export default function Budget({ project, days }) {
     );
     link.download =
       project.name.replace(/[^\p{L}\p{N} ._-]/gu, "_").slice(0, 80) +
+      (episode ? " episode " + (episode.number || "archive") : "") +
       " expenses.csv";
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 30000);

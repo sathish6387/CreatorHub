@@ -14,7 +14,8 @@ import {
 import { gsap } from "gsap";
 import { useGSAP } from "@gsap/react";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
-import { loadScenes, read } from "../store";
+import "./episodes.css";
+import { episodeScenes, episodesOf, read } from "../store";
 import { breakdown } from "./breakdown";
 import { access, write } from "../api";
 import ProjectImage from "../components/ProjectImage";
@@ -223,13 +224,125 @@ function ProfileDialog({ item, group, data, scenes, save, close }) {
 }
 
 export default function Prep({ project }) {
+  const [params, setParams] = useSearchParams();
+  if (project.type !== "Web Series") return <Tools project={project} />;
+  const list = episodesOf(project);
+  const archive =
+    read("prep:" + project.id, null, "legacy") ||
+    read("budget:" + project.id, null, "legacy");
+  const options = archive
+    ? [...list, { id: "legacy", title: "Previous series records" }]
+    : list;
+  const episode = params.has("episode")
+    ? options.find((e) => e.id === params.get("episode"))
+    : options[0];
+  const base = "/projects/" + project.id + "/script";
+  if (!episode)
+    return (
+      <p>
+        {options.length
+          ? "Episode unavailable."
+          : "Add an episode before planning the shoot."}{" "}
+        <Link to={base}>Open episodes</Link>
+      </p>
+    );
+  return (
+    <>
+      <div className="episode-history">
+        <label>
+          Production episode
+          <select
+            value={episode.id}
+            onChange={(event) =>
+              setParams({
+                episode: event.target.value,
+                view: params.get("view") || "directory",
+              })
+            }
+          >
+            {options.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.number ? "Episode " + e.number + " · " : ""}
+                {e.title}
+              </option>
+            ))}
+          </select>
+        </label>
+        {episode.number && access()?.role !== "editor" && (
+          <Link className="glass" to={base + "?episode=" + episode.id}>
+            Open script
+          </Link>
+        )}
+      </div>
+      {!episode.number && (
+        <p>
+          These records predate episode planning. Shared costs stay here and are
+          excluded from episode budgets.
+        </p>
+      )}
+      <Tools
+        key={project.id + ":" + episode.id}
+        episode={episode}
+        project={project}
+      />
+    </>
+  );
+}
+function Archive({ plan }) {
+  return (
+    <section className="episodes">
+      <h2>Previous production plan</h2>
+      {["characters", "cast", "crew", "locations", "days", "shots"].map(
+        (group) =>
+          plan?.[group]?.length ? (
+            <details key={group}>
+              <summary>
+                {groups[group]?.title ||
+                  (group === "days" ? "Shoot days" : "Unlinked shots")}{" "}
+                ({plan[group].length})
+              </summary>
+              {plan[group].map((row) => (
+                <article key={row.id}>
+                  {row.image && <img width="160" src={row.image} alt="" />}
+                  <strong>{row.name || row.date || row.description}</strong>
+                  <span>
+                    {[
+                      row.appearance,
+                      row.address,
+                      row.department,
+                      row.role,
+                      row.email,
+                      row.phone,
+                      row.meeting,
+                      row.call,
+                      row.wrap,
+                      row.report,
+                      row.angle,
+                      row.movement,
+                      row.lens,
+                      row.notes,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                </article>
+              ))}
+            </details>
+          ) : null,
+      )}
+    </section>
+  );
+}
+function Tools({ project, episode }) {
   const [params] = useSearchParams();
   const views = {
     directory: "Directory",
-    board: "Storyboard",
-    shots: "Shot list",
-    schedule: "Schedule",
-    progress: "Progress",
+    ...(episode?.id !== "legacy" && {
+      board: "Storyboard",
+      shots: "Shot list",
+      schedule: "Schedule",
+      progress: "Progress",
+    }),
     ...(!access() ? { budget: "Budget" } : {}),
   };
   const view = Object.hasOwn(views, params.get("view"))
@@ -245,7 +358,7 @@ export default function Prep({ project }) {
         {Object.entries(views).map(([id, title]) => (
           <Link
             key={id}
-            to={"?view=" + id}
+            to={"?view=" + id + (episode ? "&episode=" + episode.id : "")}
             aria-current={view === id ? "page" : undefined}
           >
             {title}
@@ -255,22 +368,27 @@ export default function Prep({ project }) {
       {view === "budget" ? (
         <Suspense fallback={<p role="status">Loading budget…</p>}>
           <Budget
+            episode={episode}
             project={project}
-            days={read("prep:" + project.id, empty).days || []}
+            days={read("prep:" + project.id, empty, episode?.id).days || []}
           />
         </Suspense>
+      ) : episode?.id === "legacy" ? (
+        <Archive plan={read("prep:" + project.id, null, "legacy")} />
       ) : view === "directory" ? (
-        <Directory project={project} />
-      ) : project.type === "Web Series" && !loadScenes(project).length ? (
+        <Directory project={project} episode={episode} />
+      ) : project.type === "Web Series" &&
+        !episodeScenes(project, episode).length ? (
         <p>Add an episode before planning the shoot.</p>
       ) : (
         <Production
+          episode={episode}
           project={project}
           view={view}
           title={views[view]}
           initial={breakdown(
-            read("prep:" + project.id, empty),
-            loadScenes(project),
+            read("prep:" + project.id, empty, episode?.id),
+            episodeScenes(project, episode),
           )}
         />
       )}
@@ -278,10 +396,12 @@ export default function Prep({ project }) {
   );
 }
 
-function Directory({ project }) {
+function Directory({ project, episode }) {
   const key = "prep:" + project.id;
-  const [scenes] = useState(() => loadScenes(project));
-  const [data, setData] = useState(() => breakdown(read(key, empty), scenes));
+  const [scenes] = useState(() => episodeScenes(project, episode));
+  const [data, setData] = useState(() =>
+    breakdown(read(key, empty, episode?.id), scenes),
+  );
   const [group, select] = useState("characters");
   const [query, search] = useState("");
   const [item, edit] = useState(null);
@@ -333,7 +453,7 @@ function Directory({ project }) {
     if (!row && item.source)
       next.dismissed = [...(data.dismissed || []), item.source];
     const updated = breakdown(next, scenes);
-    await write(key, updated);
+    await write(key, updated, episode?.id);
     setData(updated);
     search("");
   }
@@ -459,7 +579,12 @@ function Directory({ project }) {
                   {linked.map((s) => (
                     <Link
                       key={s.id}
-                      to={"/projects/" + project.id + "/script"}
+                      to={
+                        "/projects/" +
+                        project.id +
+                        "/script" +
+                        (episode ? "?episode=" + episode.id : "")
+                      }
                       state={{ sceneId: s.id }}
                     >
                       {s.title} ·{" "}

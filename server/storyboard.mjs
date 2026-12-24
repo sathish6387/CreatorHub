@@ -10,6 +10,7 @@ const styles = {
 };
 const model = "bfl/flux-2-klein-4b";
 const input = z.object({
+  episodeId: z.union([z.uuid(), z.literal("original")]).optional(),
   shotId: z.string().min(1).max(150),
   style: z.enum(["pencil", "ink", "color"]),
   direction: z.string().trim().max(400).default(""),
@@ -84,7 +85,10 @@ export async function installStoryboard(api, db) {
       const options = input.parse(req.body);
       const key = "prep:" + id;
       const script = "script:" + id;
+      const scope = options.episodeId ? ".byEpisode." + options.episodeId : "";
       const projection = {
+        ["data." + script + ".scenes.episodeId"]: 1,
+        ["data." + script + ".episodes.id"]: 1,
         ["data." + script + ".scenes.id"]: 1,
         ["data." + script + ".scenes.heading"]: 1,
       };
@@ -95,17 +99,21 @@ export async function installStoryboard(api, db) {
         "angle",
         "movement",
         "lens",
-      ])
+      ]) {
         projection["data." + key + ".shots." + field] = 1;
+        if (scope) projection["data." + key + scope + ".shots." + field] = 1;
+      }
       const user = await db
         .collection("users")
         .findOne(
           { _id: req.owner, ...req.permission, "data.projects.id": id },
           { projection },
         );
-      const shot = user?.data?.[key]?.shots?.find(
-        (s) => s.id === options.shotId,
-      );
+      const stored = user?.data?.[key];
+      const plan = options.episodeId
+        ? (stored?.byEpisode?.[options.episodeId] ?? stored)
+        : stored;
+      const shot = plan?.shots?.find((s) => s.id === options.shotId);
       if (!shot)
         return res
           .status(404)
@@ -113,6 +121,13 @@ export async function installStoryboard(api, db) {
       const scene = user.data[script]?.scenes?.find(
         (s) => s.id === shot.sceneId,
       );
+      if (
+        (options.episodeId || user.data[script]?.episodes) &&
+        (!scene || (scene.episodeId || "original") !== options.episodeId)
+      )
+        return res
+          .status(404)
+          .json({ error: "Choose a shot from this episode." });
       const draw = req.app.locals.drawFrame || drawFrame;
       if (
         draw === drawFrame &&

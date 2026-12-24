@@ -2,6 +2,11 @@
   margin: 24px 0 36px;
   min-width: 0;
 }
+.episode-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
 .episode-updates {
   color: var(--gold);
   font-size: 14px;
@@ -163,7 +168,7 @@
     grid-column: 1/-1;
     justify-content: space-between;
   }
-  .episode-updates {
+  .episode-links {
     grid-row: 2;
     grid-column: 1/-1;
   }

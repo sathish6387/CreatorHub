@@ -12,7 +12,7 @@ import {
   FiX,
 } from "react-icons/fi";
 import { access, write } from "../api";
-import { loadScenes, record, script } from "../store";
+import { episodeScenes, record, script } from "../store";
 import ProjectImage from "../components/ProjectImage";
 import Storyboard from "./Storyboard";
 import ShotPlan from "./ShotPlan";
@@ -326,10 +326,12 @@ function Calendar({ date, days, select }) {
   );
 }
 
-export default function Production({ project, view, title, initial }) {
+export default function Production({ project, view, title, initial, episode }) {
+  const scope = episode ? { episode: episode.id } : {};
+  const suffix = episode ? "&episode=" + episode.id : "";
   const [params, setParams] = useSearchParams();
   const [data, setData] = useState(() => ({ shots: [], days: [], ...initial }));
-  const [scenes, setScenes] = useState(() => loadScenes(project));
+  const [scenes, setScenes] = useState(() => episodeScenes(project, episode));
   const [item, edit] = useState(null);
   const [busy, wait] = useState(false);
   const [error, report] = useState("");
@@ -348,7 +350,8 @@ export default function Production({ project, view, title, initial }) {
   const planned = ordered.find((d) => d.date === (params.get("date") || date));
   const pickDay = (key) => {
     pick(key);
-    if (params.has("date")) setParams({ view: "schedule" }, { replace: true });
+    if (params.has("date"))
+      setParams({ view: "schedule", ...scope }, { replace: true });
   };
   const sceneId = selected || scenes[0]?.id || "";
   const sceneIds = new Set(scenes.map((s) => s.id));
@@ -360,7 +363,7 @@ export default function Production({ project, view, title, initial }) {
   const list = shots.filter((s) => s.sceneId === sceneId);
   const finished = scenes.filter(isShot).length;
   const recorded = shots.filter((s) => s.done).length;
-  const scheduleLink = (day) => "?view=schedule&date=" + day.date;
+  const scheduleLink = (day) => "?view=schedule&date=" + day.date + suffix;
   function open(value) {
     report("");
     edit(value);
@@ -379,7 +382,7 @@ export default function Production({ project, view, title, initial }) {
     }
   }
   async function store(next) {
-    await write("prep:" + project.id, next);
+    await write("prep:" + project.id, next, episode?.id);
     setData(next);
   }
   function commit(row) {
@@ -429,11 +432,13 @@ export default function Production({ project, view, title, initial }) {
       const next = scenes.map((s) =>
         s.id === scene.id ? { ...s, status: value } : s,
       );
-      const active = script(project.id).activeSceneId;
+      const active = episode?.activeSceneId || script(project.id).activeSceneId;
       await record(
         project.id,
         next,
         sceneIds.has(active) ? active : next[0].id,
+        undefined,
+        episode,
       );
       setScenes(next);
     });
@@ -497,7 +502,15 @@ export default function Production({ project, view, title, initial }) {
           </button>
         )}
         {view === "progress" && !access() && (
-          <Link className="glass" to={"/projects/" + project.id + "/scenes"}>
+          <Link
+            className="glass"
+            to={
+              "/projects/" +
+              project.id +
+              "/scenes" +
+              (episode ? "?episode=" + episode.id : "")
+            }
+          >
             Manage scenes
           </Link>
         )}
@@ -514,6 +527,7 @@ export default function Production({ project, view, title, initial }) {
       {view === "board" && (
         <Storyboard
           projectId={project.id}
+          episodeId={episode?.id}
           saveImages={(images) =>
             store({
               ...data,
@@ -707,14 +721,16 @@ export default function Production({ project, view, title, initial }) {
               Scenes shot
               <progress value={finished} max={scenes.length} />
             </div>
-            <Link to="?view=shots">
+            <Link to={"?view=shots" + suffix}>
               <strong>
                 {recorded} / {shots.length}
               </strong>
               Shots complete
               <progress value={recorded} max={shots.length || 1} />
             </Link>
-            <Link to={upcoming ? scheduleLink(upcoming) : "?view=schedule"}>
+            <Link
+              to={upcoming ? scheduleLink(upcoming) : "?view=schedule" + suffix}
+            >
               <strong>
                 {upcoming ? displayDate(upcoming.date) : "Unscheduled"}
               </strong>
@@ -774,7 +790,7 @@ export default function Production({ project, view, title, initial }) {
                   <button
                     onClick={() => {
                       select(s.id);
-                      setParams({ view: "board" });
+                      setParams({ view: "board", ...scope });
                     }}
                   >
                     {sceneName(s)}

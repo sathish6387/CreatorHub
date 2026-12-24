@@ -184,8 +184,110 @@ test("series isolate episode writes, preserve legacy scripts and reject episode 
     [3, 2, 1],
   );
   assert.equal((await history("original")).entries.length, 2);
+  const save = (key, episodeId, value, version = 4) =>
+    request(
+      "workspace/" + key,
+      { account, episodeId, value, version },
+      cookie,
+      "PUT",
+    );
+  const plan = (sceneId, name) => {
+    const row = { id: "c", name, notes: "", sceneIds: [sceneId] };
+    const person = { name, notes: "", phone: "", email: "" };
+    return {
+      characters: [{ ...row, appearance: "" }],
+      locations: [{ ...row, id: "l", address: "" }],
+      cast: [{ ...person, id: "a", characterIds: ["c"] }],
+      crew: [{ ...person, id: "b", department: "Camera", role: "Operator" }],
+      days: [
+        {
+          id: sceneId,
+          date: "2028-02-29",
+          call: "08:00",
+          wrap: "16:00",
+          meeting: name,
+          notes: "",
+          sceneIds: [sceneId],
+          people: ["a", "b"],
+        },
+      ],
+      shots: [
+        {
+          id: "shot",
+          sceneId,
+          description: name,
+          angle: "Wide",
+          movement: "",
+          lens: "",
+          done: false,
+        },
+      ],
+    };
+  };
+  const pilot = plan("one", "Pilot"),
+    finale = plan("two", "Finale");
+  for (const target of [undefined, randomUUID(), second])
+    assert.equal((await save("prep:41", target, pilot)).status, 400);
+  assert.equal((await save("prep:42", second, pilot)).status, 400);
+  assert.equal((await save("prep:41", "original", pilot)).status, 200);
+  assert.equal((await save("prep:41", second, finale, 5)).status, 200);
+  const ledger = {
+    ...budgetFixture,
+    expenses: [
+      {
+        id: "e",
+        amount: 5,
+        category: "Equipment",
+        description: "Lens",
+        vendor: "Rental",
+        paid: false,
+        date: "2028-02-29",
+        dayId: "one",
+      },
+    ],
+  };
+  assert.equal((await save("budget:41", second, ledger, 6)).status, 400);
+  assert.equal((await save("budget:41", "original", ledger, 6)).status, 200);
+  assert.equal((await save("budget:41", second, budgetFixture, 7)).status, 200);
+  const workspace = async () =>
+    (await (await request("workspace", undefined, cookie)).json()).data;
+  const savedPlans = await workspace();
+  assert.deepEqual(savedPlans["prep:41"].byEpisode, {
+    original: pilot,
+    [second]: finale,
+  });
+  assert.deepEqual(savedPlans["budget:41"].byEpisode, {
+    original: ledger,
+    [second]: budgetFixture,
+  });
   assert.equal(
-    (await put(41, { episodes: [], scenes: [], activeSceneId: "empty" }, 4))
+    (
+      await request(
+        "projects/41/storyboard",
+        { episodeId: second, shotId: "shot", style: "pencil", direction: "" },
+        cookie,
+      )
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await put(
+        41,
+        { ...full, episodes: [full.episodes[0]], scenes: [full.scenes[0]] },
+        8,
+      )
+    ).status,
+    200,
+  );
+  assert.deepEqual((await workspace())["prep:41"].byEpisode, {
+    original: pilot,
+  });
+  assert.deepEqual((await workspace())["budget:41"].byEpisode, {
+    original: ledger,
+  });
+  assert.equal(
+    (await put(41, { episodes: [], scenes: [], activeSceneId: "empty" }, 9))
       .status,
     200,
   );
@@ -349,6 +451,36 @@ test(
     await click("Back to project");
     await open("Finale");
     assert.equal(await action.inputValue(), "Only the finale changes.");
+    await click("Back to project");
+    await page
+      .getByRole("link", { name: "Pre-production for episode 1", exact: true })
+      .click();
+    const productionSelector = page.getByLabel("Production episode");
+    const crew = () =>
+      page.locator(".prep-tabs button").filter({ hasText: "Crew" }).click();
+    await crew();
+    await click("Add crew member");
+    for (const [name, value] of [
+      ["Name", "Pilot operator"],
+      ["Department", "Camera"],
+      ["Role", "Operator"],
+    ])
+      await page
+        .locator(".prep dialog")
+        .getByLabel(name, { exact: true })
+        .fill(value);
+    await click("Save");
+    await page.getByText("Pilot operator", { exact: true }).waitFor();
+    await productionSelector.selectOption({ index: 0 });
+    await crew();
+    assert.equal(
+      await page.getByText("Pilot operator", { exact: true }).count(),
+      0,
+    );
+    await productionSelector.selectOption({ index: 1 });
+    await page.reload();
+    await crew();
+    await page.getByText("Pilot operator", { exact: true }).waitFor();
   },
 );
 

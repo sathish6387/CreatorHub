@@ -1,5 +1,10 @@
 import { exportPdf, pdfSettings } from "./pdf.mjs";
 import { installStoryboard } from "./storyboard.mjs";
+import {
+  scopeProduction,
+  seriesEpisodes,
+  validSceneLinks,
+} from "./production.mjs";
 import { installTeam, sharedProfile } from "./team.mjs";
 import express from "express";
 import helmet from "helmet";
@@ -484,6 +489,7 @@ function scriptActivity(old, value, author, role) {
   return changed;
 }
 function profile({ _id, name, email, data, version, created }) {
+  scopeProduction(data);
   return { user: { id: String(_id), name, email, created }, data, version };
 }
 function fail(res, status, error) {
@@ -649,6 +655,7 @@ export async function makeApp(db, config = settings(process.env)) {
       { projection: publicFields },
     );
     if (!user) return fail(res, 401, "Sign in again.");
+    if (req.access) scopeProduction(user.data);
     res.json(req.access ? sharedProfile(req, user) : profile(user));
   });
   api.get("/script-alerts", async (req, res) => {
@@ -852,6 +859,41 @@ export async function makeApp(db, config = settings(process.env)) {
         409,
         "Workspace changed elsewhere. Copy unsaved edits and reload.",
       );
+    const projectNumber = Number(key.split(":")[1]);
+    const project = existing.data.projects?.find((p) => p.id === projectNumber);
+    const productionUpdates = scopeProduction(existing.data, [project]);
+    const scoped =
+      project?.type === "Web Series" &&
+      (key.startsWith("prep:") || key.startsWith("budget:"));
+    const target = req.body.episodeId;
+    const selectPlan = (stored) =>
+      scoped ? stored?.byEpisode?.[target] : stored;
+    if (scoped) {
+      if (target === "legacy") {
+        if (
+          !existing.data[key]?.byEpisode?.legacy ||
+          !key.startsWith("budget:")
+        )
+          return fail(res, 400, "Archived plans are read-only.");
+      } else if (
+        !seriesEpisodes(existing.data, projectNumber).some(
+          (e) => e.id === target,
+        )
+      )
+        return fail(res, 400, "Select an existing episode.");
+      if (
+        key.startsWith("prep:") &&
+        !validSceneLinks(
+          existing.data,
+          projectNumber,
+          target,
+          value,
+          selectPlan(existing.data[key]),
+        )
+      )
+        return fail(res, 400, "Choose scenes in this episode.");
+    } else if (target !== undefined)
+      return fail(res, 400, "Episode unavailable.");
     if (
       key.startsWith("prep:") ||
       key.startsWith("budget:") ||
@@ -865,11 +907,13 @@ export async function makeApp(db, config = settings(process.env)) {
       )
         return fail(res, 404, "Project unavailable.");
       if (key.startsWith("budget:")) {
-        const previous = existing.data[key];
+        const previous = selectPlan(existing.data[key]);
         if (previous?.expenses.length && previous.currency !== value.currency)
           return fail(res, 400, "Currency cannot change while expenses exist.");
         const days = new Set(
-          (existing.data["prep:" + projectId]?.days || []).map((d) => d.id),
+          (selectPlan(existing.data["prep:" + projectId])?.days || []).map(
+            (d) => d.id,
+          ),
         );
         const links = new Map(previous?.expenses.map((e) => [e.id, e.dayId]));
         if (
@@ -937,10 +981,29 @@ export async function makeApp(db, config = settings(process.env)) {
     const changed =
       isScript &&
       scriptActivity(old, value, author, req.access?.role || "owner");
+    if (scoped)
+      value = {
+        byEpisode: { ...existing.data[key]?.byEpisode, [target]: value },
+      };
+    if (isScript && value.episodes) {
+      const keep = new Set(["legacy", ...value.episodes.map((e) => e.id)]);
+      for (const prefix of ["prep:", "budget:"]) {
+        const planKey = prefix + projectNumber;
+        const stored = existing.data[planKey];
+        for (const id of Object.keys(stored?.byEpisode || {})) {
+          if (keep.has(id)) continue;
+          delete stored.byEpisode[id];
+          productionUpdates["data." + planKey] = stored;
+        }
+      }
+    }
     existing.data[key] = value;
     if (BSON.calculateObjectSize(existing.data) > 12000000)
       return fail(res, 413, "Workspace storage limit reached.");
-    const update = { $set: { ["data." + key]: value }, $inc: { version: 1 } };
+    const update = {
+      $set: { ...productionUpdates, ["data." + key]: value },
+      $inc: { version: 1 },
+    };
     const staged = [];
     const options = {};
     if (isScript) {

@@ -24,7 +24,13 @@ async function prepareFrame(src) {
   throw new Error("Image too detailed for the storyboard. Try another style.");
 }
 
-export default function GenerateFrames({ items, projectId, save, close }) {
+export default function GenerateFrames({
+  items,
+  projectId,
+  episodeId,
+  save,
+  close,
+}) {
   const dialog = useRef(null),
     controller = useRef(null);
   const [style, setStyle] = useState("pencil"),
@@ -54,7 +60,7 @@ export default function GenerateFrames({ items, projectId, save, close }) {
         const response = await request(
           "projects/" + projectId + "/storyboard",
           "POST",
-          { shotId: shot.id, style, direction },
+          { shotId: shot.id, episodeId, style, direction },
           batch.signal,
         );
         const image = await prepareFrame(response.image);

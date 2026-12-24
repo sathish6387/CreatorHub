@@ -1,6 +1,55 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { breakdown } from "../client/src/pages/breakdown.js";
+import { scopeProduction } from "./production.mjs";
+
+test("old series plans follow scene links and shared costs remain in one ledger", () => {
+  const project = { id: 1, type: "Web Series" };
+  const plan = {
+    characters: [{ id: "lead", sceneIds: ["a", "b"] }],
+    locations: [{ id: "house", sceneIds: ["b"] }],
+    cast: [{ id: "actor", characterIds: ["lead"] }],
+    crew: [{ id: "camera" }, { id: "unassigned" }],
+    days: [{ id: "day", sceneIds: ["a"], people: ["camera"] }],
+    shots: [{ sceneId: "b" }, { sceneId: "removed" }],
+  };
+  const budget = { expenses: [{ amount: 500 }] };
+  const data = {
+    projects: [project],
+    "prep:1": plan,
+    "budget:1": budget,
+    "script:1": {
+      episodes: [{ id: "first" }, { id: "last" }],
+      scenes: [
+        { id: "a", episodeId: "first" },
+        { id: "b", episodeId: "last" },
+      ],
+    },
+  };
+  scopeProduction(data);
+  const { first, last, legacy } = data["prep:1"].byEpisode;
+  assert.deepEqual(first.characters[0].sceneIds, ["a"]);
+  assert.deepEqual(last.characters[0].sceneIds, ["b"]);
+  assert.deepEqual(first.locations, []);
+  assert.deepEqual(last.locations, plan.locations);
+  assert.deepEqual(first.crew, [{ id: "camera" }]);
+  assert.deepEqual(last.crew, []);
+  assert.deepEqual(legacy.crew, plan.crew);
+  assert.deepEqual(last.shots, [{ sceneId: "b" }]);
+  assert.deepEqual(legacy.shots, [{ sceneId: "removed" }]);
+  assert.deepEqual(data["budget:1"].byEpisode, { legacy: budget });
+  assert.deepEqual(scopeProduction(data), {});
+
+  const single = {
+    projects: [project],
+    "script:1": { scenes: [{ id: "a" }] },
+    "prep:1": plan,
+    "budget:1": budget,
+  };
+  scopeProduction(single);
+  assert.deepEqual(single["prep:1"].byEpisode, { original: plan });
+  assert.deepEqual(single["budget:1"].byEpisode, { original: budget });
+});
 
 test("script breakdown links multilingual cues, credits and locations without duplicating edits", () => {
   const empty = { characters: [], cast: [], crew: [], locations: [] };

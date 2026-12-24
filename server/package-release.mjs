@@ -16,6 +16,7 @@ const files = [
   "server/pdf.mjs",
   "server/fonts",
   "server/storyboard.mjs",
+  "server/production.mjs",
   "server/team.mjs",
   "server/runtime.mjs",
   "server/release.test.mjs",

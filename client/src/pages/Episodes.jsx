@@ -250,13 +250,22 @@ export default function Episodes({
                 {e.updatedAt ? " · " + ago(e.updatedAt) : ""}
               </p>
             </Link>
-            <Link
-              className="episode-updates"
-              aria-label={"Script updates for episode " + e.number}
-              to={base + "/updates?episode=" + e.id}
-            >
-              Script updates
-            </Link>
+            <div className="episode-links">
+              <Link
+                className="episode-updates"
+                aria-label={"Pre-production for episode " + e.number}
+                to={base + "/prep?episode=" + e.id}
+              >
+                Pre-production
+              </Link>
+              <Link
+                className="episode-updates"
+                aria-label={"Script updates for episode " + e.number}
+                to={base + "/updates?episode=" + e.id}
+              >
+                Script updates
+              </Link>
+            </div>
             {!shared && (
               <div className="episode-icons">
                 {action(
@@ -292,7 +301,7 @@ export default function Episodes({
                         e.number +
                         " “" +
                         e.title +
-                        "” and its script?",
+                        "”, including its script, pre-production records and budget?",
                     )
                   )
                     persist(
