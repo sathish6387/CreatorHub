@@ -215,9 +215,7 @@
   padding: clamp(16px, 3vw, 40px);
   margin-top: 18px;
   border-radius: 8px;
-  font:
-    15px/1.6 "Courier New",
-    monospace;
+  font: 15px/1.6 var(--screenplay-font);
 }
 .team-reader article p {
   color: inherit;

@@ -1,14 +1,18 @@
 import { chromium } from "playwright-core";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { z } from "zod";
 const fontDir = new URL("./fonts/", import.meta.url);
-const faces = readdirSync(fontDir)
-  .filter((f) => f.endsWith(".woff2"))
-  .map((file, i) => ({
-    family: "Print" + i,
-    source: readFileSync(new URL(file, fontDir), "base64"),
-  }));
-const fallback = faces.map((f) => f.family).join(",");
+// Inline the editor's fonts so serverless Chromium never depends on system fonts.
+const fontCss = readFileSync(
+  new URL("screenplay.css", fontDir),
+  "utf8",
+).replace(
+  /url\("\.\/([\w-]+\.woff2)"\)/g,
+  (_, file) =>
+    "url(data:font/woff2;base64," +
+    readFileSync(new URL(file, fontDir), "base64") +
+    ")",
+);
 const lines = z
   .array(
     z.object({
@@ -112,16 +116,16 @@ export async function exportPdf(req, res) {
     const page = await browser.newPage();
     await page.setContent(
       `<style>
-        ${faces.map(({ family, source }) => "@font-face{font-family:" + family + ";src:url(data:font/woff2;base64," + source + ") format('woff2')}").join("")}
+        ${fontCss}
         @page{size:letter;margin:0}
         body{margin:0;-webkit-print-color-adjust:exact}
-        section{position:relative;break-after:page;width:8.5in;height:11in;overflow:hidden;font:12pt/12pt "Courier New",${fallback},monospace;white-space:pre}
+        section{position:relative;break-after:page;width:8.5in;height:11in;overflow:hidden;font:12pt/12pt var(--screenplay-font);white-space:pre}
         section:last-child{break-after:auto}
         div{position:absolute}
         article{position:absolute;inset:1in 1in 2.2in;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:22pt;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
         article>*{max-width:100%}
         h1{margin:0;font-size:23pt;line-height:1.2;text-transform:uppercase}
-        small{display:block;font:10pt/1.6 "Courier New",monospace;color:#555}
+        small{display:block;font:10pt/1.6 var(--screenplay-font);color:#555}
         aside{position:absolute;bottom:1.15in;left:1in;right:1in;line-height:1.4;white-space:normal;overflow-wrap:anywhere}
         footer{position:absolute;bottom:.23in;right:.55in;height:.5in;max-width:3.5in;display:flex;align-items:center;font-weight:bold;line-height:1;white-space:nowrap}
         footer img{max-height:100%;max-width:3.5in;object-fit:contain}

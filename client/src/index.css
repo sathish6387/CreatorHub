@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "../../server/fonts/screenplay.css";
 @import "@fontsource-variable/geist/index.css";
 @import "@fontsource/dm-serif-display/latin-400.css";
 :where(a, button, [role="link"], [role="button"], ins) {
@@ -794,7 +795,7 @@ footer {
   border-radius: 8px;
 }
 .editor main :is(textarea, input)[class] {
-  font-family: "Courier New", monospace;
+  font-family: var(--screenplay-font);
   color: #171719;
   display: block;
   font-size: 16px;
@@ -1007,5 +1008,5 @@ footer {
 .feed .excerpt {
   margin-top: 5px;
   color: #d9d7d2;
-  font-family: "Courier New", monospace;
+  font-family: var(--screenplay-font);
 }

@@ -127,9 +127,7 @@
   padding: 80px 96px 96px 144px;
   box-shadow: 0 10px 50px #0004;
   border-radius: 4px;
-  font:
-    12pt/1.35 "Courier New",
-    monospace;
+  font: 12pt/1.35 var(--screenplay-font);
 }
 .writer .sheet textarea {
   font: inherit;
@@ -365,9 +363,7 @@
   color: #161616;
   margin: 15px auto;
   padding: 6%;
-  font:
-    12pt/1.35 "Courier New",
-    monospace;
+  font: 12pt/1.35 var(--screenplay-font);
   white-space: pre-wrap;
 }
 .read-draft h3,
@@ -519,9 +515,7 @@
     height: 11in;
     position: relative;
     break-after: page;
-    font:
-      12pt/12pt "Courier New",
-      monospace;
+    font: 12pt/12pt var(--screenplay-font);
     white-space: pre;
   }
   .printed section:last-child {

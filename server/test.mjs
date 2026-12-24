@@ -347,6 +347,13 @@ test(
     if (process.env.SERIES_PREVIEW)
       await page.screenshot({ path: "../tmp/series-editor.png" });
     await action.fill("A train arrives.");
+    const fonts = await action.evaluate(async (el) => {
+      const family = getComputedStyle(el).fontFamily;
+      const faces = await document.fonts.load("12pt " + family, "Train காற்று");
+      return faces.map((face) => face.family.replaceAll('"', ""));
+    });
+    assert.ok(fonts.includes("Courier Prime"));
+    assert.ok(fonts.includes("Screenplay Noto"));
     const selector = page.getByLabel("Switch episode");
     await selector.selectOption({ index: 1 });
     await page.waitForFunction(
