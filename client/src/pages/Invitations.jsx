@@ -11,6 +11,7 @@ import { gsap } from "gsap";
 import { useGSAP } from "@gsap/react";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { request } from "../api";
+import { ago } from "../store";
 import "./invitations.css";
 
 export default function Invitations() {
@@ -35,9 +36,19 @@ export default function Invitations() {
     if (document.hidden) return;
     const ticket = ++sequence.current.ticket;
     try {
-      const rows = await request("team");
+      const [rows, alerts] = await Promise.all([
+        request("team"),
+        request("script-alerts"),
+      ]);
       if (ticket !== sequence.current.ticket) return;
-      const next = rows.filter((g) => !g.accepted);
+      const next = [
+        ...alerts.map((a) => ({
+          ...a,
+          id: "edit-" + a.grant,
+          owner: a.author,
+        })),
+        ...rows.filter((g) => !g.accepted),
+      ];
       const incoming = next.find((g) => !known.current.has(g.id));
       known.current = new Set(next.map((g) => g.id));
       setPending(next);
@@ -104,11 +115,25 @@ export default function Invitations() {
     setBusy(true);
     setError("");
     try {
-      await request("team/" + invite.id, "PATCH", { action });
+      if (invite.draft) {
+        const { projectId, grant, draft } = invite;
+        await request("script-alerts", "PATCH", { projectId, grant, draft });
+        if (action === "view") {
+          // Reload the workspace so the owner's next edit starts from the AD's save.
+          window.location.assign(
+            "/projects/" + projectId + "/updates?draft=" + draft,
+          );
+          return;
+        }
+      } else await request("team/" + invite.id, "PATCH", { action });
       const remaining = pending.filter((g) => g.id !== invite.id);
       setPending(remaining);
       select(remaining[index % Math.max(1, remaining.length)]?.id || "");
-      setResult({ ...invite, action });
+      setResult(
+        invite.draft
+          ? { message: "Script update marked as read." }
+          : { ...invite, action },
+      );
     } catch (e) {
       setResult({ message: e.message });
     } finally {
@@ -123,7 +148,7 @@ export default function Invitations() {
         aria-label={
           "Notifications, " +
           count +
-          " pending invitation" +
+          " pending notification" +
           (count === 1 ? "" : "s")
         }
         aria-expanded={expanded}
@@ -144,7 +169,9 @@ export default function Invitations() {
         ref={panel}
         hidden={!expanded}
         className="invite-panel grid-flow-dense"
-        aria-label="Project invitations"
+        aria-label={
+          invite?.draft ? "Script notifications" : "Project invitations"
+        }
         onKeyDown={(e) => {
           if (e.key === "Escape") close();
         }}
@@ -172,7 +199,9 @@ export default function Invitations() {
           )}
           {!invite && !error && !result && (
             <p>
-              {loaded ? "No pending invitations." : "Checking invitations…"}{" "}
+              {loaded
+                ? "No pending invitations or script updates."
+                : "Checking notifications…"}{" "}
               <Link to="/team">
                 View team <FiArrowUpRight />
               </Link>
@@ -186,25 +215,41 @@ export default function Invitations() {
             </span>
             <div className="invite-copy" aria-live="polite" aria-atomic="true">
               <h3>{invite.project}</h3>
-              <p>
-                {invite.owner} invited you to join as{" "}
-                {
+              {invite.draft ? (
+                <p>
+                  <strong>{invite.author}</strong> (AD) edited the script ·{" "}
+                  <time
+                    dateTime={invite.at}
+                    title={new Date(invite.at).toLocaleString()}
+                  >
+                    {ago(invite.at)}
+                  </time>
+                </p>
+              ) : (
+                <p>
+                  {invite.owner} invited you to join as{" "}
                   {
-                    editor: "an editor",
-                    reviewer: "a reviewer",
-                    ad: "an AD (Assistant Director)",
-                    artist: "an artist",
-                  }[invite.role]
-                }
-                .
-              </p>
+                    {
+                      editor: "an editor",
+                      reviewer: "a reviewer",
+                      ad: "an AD (Assistant Director)",
+                      artist: "an artist",
+                    }[invite.role]
+                  }
+                  .
+                </p>
+              )}
             </div>
             <div className="invite-actions">
               {count > 1 && (
                 <div className="invite-pager">
                   <button
                     disabled={busy}
-                    aria-label="Previous invitation"
+                    aria-label={
+                      invite.draft
+                        ? "Previous notification"
+                        : "Previous invitation"
+                    }
                     onClick={() =>
                       select(pending[(index + count - 1) % count].id)
                     }
@@ -216,23 +261,42 @@ export default function Invitations() {
                   </span>
                   <button
                     disabled={busy}
-                    aria-label="Next invitation"
+                    aria-label={
+                      invite.draft ? "Next notification" : "Next invitation"
+                    }
                     onClick={() => select(pending[(index + 1) % count].id)}
                   >
                     <FiChevronRight />
                   </button>
                 </div>
               )}
-              <button disabled={busy} onClick={() => respond("decline")}>
-                Decline
-              </button>
-              <button
-                disabled={busy}
-                className="gold"
-                onClick={() => respond("accept")}
-              >
-                Accept
-              </button>
+              {invite.draft ? (
+                <>
+                  <button disabled={busy} onClick={() => respond("read")}>
+                    Mark as read
+                  </button>
+                  <button
+                    disabled={busy}
+                    className="gold"
+                    onClick={() => respond("view")}
+                  >
+                    View changes
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button disabled={busy} onClick={() => respond("decline")}>
+                    Decline
+                  </button>
+                  <button
+                    disabled={busy}
+                    className="gold"
+                    onClick={() => respond("accept")}
+                  >
+                    Accept
+                  </button>
+                </>
+              )}
             </div>
           </div>
         )}

@@ -258,6 +258,59 @@ const tokenHash = (value) => createHash("sha256").update(value).digest("hex");
 const lifetime = 7 * 24 * 3600000;
 const cookieName = "creatorhub_session";
 const publicFields = { name: 1, email: 1, data: 1, version: 1, created: 1 };
+// Build the feed from saved scenes and the authenticated writer, never a submitted byline.
+function scriptActivity(old, value, author, role) {
+  const before = new Map(old?.scenes.map((s) => [s.id, s]));
+  const after = new Set(value.scenes.map((s) => s.id));
+  const changes = value.scenes.filter(
+    (s, i) =>
+      old?.scenes[i]?.id !== s.id ||
+      JSON.stringify(before.get(s.id)) !== JSON.stringify(s),
+  );
+  for (const s of before.values()) if (!after.has(s.id)) changes.push(s);
+  const changed = changes.length > 0;
+  if (!changed && value.reason) changes.push(value.scenes[0]);
+  const history = [...(old?.history || [])];
+  const updatedAt = new Date().toISOString();
+  for (const scene of changes.slice(-60)) {
+    const original = before.get(scene.id);
+    const deleted = !after.has(scene.id);
+    const action = deleted ? "deleted" : original ? "edited" : "added";
+    const title = value.reason || scene.title + " " + action;
+    const excerpt = deleted
+      ? undefined
+      : scene.blocks
+          .find(
+            (b) =>
+              b.content &&
+              !original?.blocks.some(
+                (o) => o.id === b.id && o.content === b.content,
+              ),
+          )
+          ?.content.slice(0, 150);
+    const last = history[0];
+    if (
+      last?.author === author &&
+      last.role === role &&
+      last.title === title &&
+      last.sceneId === scene.id &&
+      Date.now() - Date.parse(last.updatedAt) < 300000
+    )
+      history.shift();
+    history.unshift({
+      author,
+      role,
+      title,
+      excerpt,
+      sceneId: scene.id,
+      heading: scene.heading,
+      updatedAt,
+    });
+  }
+  value.history = history.slice(0, 60);
+  value.updatedAt = changes.length ? updatedAt : old?.updatedAt;
+  return changed;
+}
 function profile({ _id, name, email, data, version, created }) {
   return { user: { id: String(_id), name, email, created }, data, version };
 }
@@ -415,11 +468,53 @@ export async function makeApp(db, config = settings(process.env)) {
     if (!user) return fail(res, 401, "Sign in again.");
     res.json(req.access ? sharedProfile(req, user) : profile(user));
   });
+  api.get("/script-alerts", async (req, res) => {
+    const owner = await users.findOne(
+      { _id: req.owner },
+      {
+        projection: {
+          scriptAlerts: 1,
+          "data.projects.id": 1,
+          "data.projects.name": 1,
+        },
+      },
+    );
+    const projects = new Map(owner?.data?.projects?.map((p) => [p.id, p.name]));
+    const alerts = Object.values(owner?.scriptAlerts || {}).flatMap((group) =>
+      Object.values(group),
+    );
+    res.json(
+      alerts
+        .filter((a) => projects.has(a.projectId))
+        .map((a) => ({ ...a, project: projects.get(a.projectId) }))
+        .sort((a, b) => b.at.localeCompare(a.at)),
+    );
+  });
+  api.patch("/script-alerts", async (req, res) => {
+    const { projectId, grant, draft } = z
+      .object({
+        projectId: pid,
+        grant: z.uuid(),
+        draft: text.regex(/^[a-f0-9]{32}$/),
+      })
+      .parse(req.body);
+    const path = "scriptAlerts." + projectId + "." + grant;
+    // A newer save may arrive while the owner is reading an older notification.
+    await users.updateOne(
+      { _id: req.owner, [path + ".draft"]: draft },
+      { $unset: { [path]: "" } },
+    );
+    res.json({ ok: true });
+  });
   api.get("/projects/:id/drafts{/:draft}", async (req, res) => {
     const projectId = z.coerce.number().int().positive().parse(req.params.id);
+    const includeActivity = !req.params.draft && req.query.activity === "1";
+    const projection = { ["versions." + projectId]: 1 };
+    if (includeActivity)
+      projection["data.script:" + projectId + ".history"] = 1;
     const user = await users.findOne(
       { _id: req.owner, ...req.permission },
-      { projection: { ["versions." + projectId]: 1 } },
+      { projection },
     );
     const ids = user?.versions?.[projectId] || [];
     if (req.params.draft) {
@@ -439,6 +534,11 @@ export async function makeApp(db, config = settings(process.env)) {
       )
       .sort({ number: -1 })
       .toArray();
+    if (includeActivity)
+      return res.json({
+        entries,
+        history: user?.data?.["script:" + projectId]?.history || [],
+      });
     res.json(entries);
   });
   api.post(
@@ -502,6 +602,7 @@ export async function makeApp(db, config = settings(process.env)) {
           ["data.budget:" + projectId]: "",
           ["data.pdf:" + projectId]: "",
           ["versions." + projectId]: "",
+          ["scriptAlerts." + projectId]: "",
         },
         $inc: { version: 1 },
       },
@@ -566,12 +667,18 @@ export async function makeApp(db, config = settings(process.env)) {
       }
     }
     const old = existing.data[key];
+    const author = req.identity?.name || existing.name;
+    const isScript = key.startsWith("script:");
+    if (isScript && req.access) delete value.reason;
+    const changed =
+      isScript &&
+      scriptActivity(old, value, author, req.access?.role || "owner");
     existing.data[key] = value;
     if (BSON.calculateObjectSize(existing.data) > 12000000)
       return fail(res, 413, "Workspace storage limit reached.");
     const update = { $set: { ["data." + key]: value }, $inc: { version: 1 } };
     const staged = [];
-    if (key.startsWith("script:")) {
+    if (isScript) {
       const projectId = Number(key.split(":")[1]);
       const ids = existing.versions?.[projectId] || [];
       const stage = (data, label, at, author) => {
@@ -590,18 +697,23 @@ export async function makeApp(db, config = settings(process.env)) {
       };
       if (!ids.length && old?.scenes)
         stage(old, "Earlier screenplay", old.updatedAt || null, "Unknown");
-      if (
-        !old ||
-        !ids.length ||
-        value.reason ||
-        JSON.stringify(old.scenes) !== JSON.stringify(value.scenes)
-      ) {
+      if (!old || !ids.length || value.reason || changed) {
         stage(
           value,
           value.reason || value.history?.[0]?.title || "Script saved",
           new Date().toISOString(),
-          req.identity?.name || existing.name,
+          author,
         );
+        if (changed && req.access?.role === "ad") {
+          const grant = req.access.id;
+          update.$set["scriptAlerts." + projectId + "." + grant] = {
+            projectId,
+            grant,
+            author,
+            at: value.updatedAt,
+            draft: staged.at(-1)._id,
+          };
+        }
       }
       if (staged.length) {
         // Publish immutable revisions with the same version check as the current draft.
@@ -620,7 +732,12 @@ export async function makeApp(db, config = settings(process.env)) {
         409,
         "Workspace changed elsewhere. Copy unsaved edits and reload.",
       );
-    res.json({ version: version + 1 });
+    res.json({
+      version: version + 1,
+      activity: isScript
+        ? { history: value.history, updatedAt: value.updatedAt }
+        : undefined,
+    });
   });
   api.use((req, res) => fail(res, 404, "Unknown endpoint."));
   app.use((err, req, res, next) => {

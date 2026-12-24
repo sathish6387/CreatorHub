@@ -210,58 +210,8 @@ export function cast(scene) {
     ),
   ];
 }
-export function record(id, scenes, activeSceneId, previous, reason) {
-  const old = script(id);
-  const before = new Map(previous.map((s) => [s.id, s]));
-  const after = new Set(scenes.map((s) => s.id));
-  const changed = scenes.filter((s) => s !== before.get(s.id));
-  const removed = previous.filter((s) => !after.has(s.id));
-  const events = [...changed, ...removed];
-  if (reason && !events.length) events.push(scenes[0]);
-  const updatedAt = new Date().toISOString();
-  const history = [...(old.history || [])];
-  for (const scene of events) {
-    const original = before.get(scene.id);
-    const action = !after.has(scene.id)
-      ? "deleted"
-      : original
-        ? "edited"
-        : "added";
-    const excerpt =
-      action !== "deleted"
-        ? scene.blocks
-            .find(
-              (b) =>
-                b.content &&
-                !original?.blocks.some(
-                  (old) => old.id === b.id && old.content === b.content,
-                ),
-            )
-            ?.content.slice(0, 150)
-        : undefined;
-    const entry = {
-      excerpt,
-      title: reason || scene.title + " " + action,
-      heading: scene.heading,
-      updatedAt,
-      sceneId: scene.id,
-    };
-    if (
-      history[0]?.title === entry.title &&
-      history[0].sceneId === scene.id &&
-      Date.now() - Date.parse(history[0].updatedAt) < 300000
-    )
-      history.shift();
-    history.unshift(entry);
-  }
-  return write(scriptKey(id), {
-    unified: true,
-    reason,
-    scenes,
-    activeSceneId,
-    updatedAt: events.length ? updatedAt : old.updatedAt,
-    history: history.slice(0, 60),
-  });
+export function record(id, scenes, activeSceneId, reason) {
+  return write(scriptKey(id), { unified: true, reason, scenes, activeSceneId });
 }
 export function updates(items) {
   return items

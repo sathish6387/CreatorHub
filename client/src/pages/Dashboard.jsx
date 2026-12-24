@@ -155,8 +155,8 @@ export function Gallery({ items, all, favorites, toggle, askDelete, section }) {
     </section>
   );
 }
-export function Activity({ items, all }) {
-  const entries = updates(items);
+export function Activity({ items, all, history }) {
+  const entries = history?.length ? history : updates(items);
   return (
     <section className="activity">
       <div className="heading">
@@ -170,38 +170,48 @@ export function Activity({ items, all }) {
       <div className="feed">
         {entries
           .slice(0, all ? undefined : 3)
-          .map(({ p, title, heading, excerpt, updatedAt, sceneId }, i) => (
-            <Link
-              key={i}
-              to={"/projects/" + p.id + "/script"}
-              state={{ sceneId }}
-            >
-              <span className="event">
-                {title.includes("deleted") ? (
-                  <FiTrash2 />
-                ) : title.includes("added") ? (
-                  <FiPlus />
-                ) : (
-                  <FiEdit3 />
-                )}
-              </span>
-              <div>
-                <b>{title}</b>
-                <small>
-                  {p.name}
-                  {heading ? " · " + heading : ""}
-                </small>
-                {excerpt && <small className="excerpt">{excerpt}</small>}
-              </div>
-              <time
-                dateTime={updatedAt}
-                title={new Date(updatedAt).toLocaleString()}
+          .map(
+            (
+              { p, title, heading, excerpt, updatedAt, sceneId, author, role },
+              i,
+            ) => (
+              <Link
+                key={i}
+                to={"/projects/" + p.id + "/script"}
+                state={{ sceneId }}
               >
-                {ago(updatedAt)}
-              </time>
-              <FiChevronRight />
-            </Link>
-          ))}
+                <span className="event">
+                  {title.includes("deleted") ? (
+                    <FiTrash2 />
+                  ) : title.includes("added") ? (
+                    <FiPlus />
+                  ) : (
+                    <FiEdit3 />
+                  )}
+                </span>
+                <div>
+                  <b>{title}</b>
+                  {author && (
+                    <small>
+                      By {author} · {role === "ad" ? "AD" : "Owner"}
+                    </small>
+                  )}
+                  <small>
+                    {p.name}
+                    {heading ? " · " + heading : ""}
+                  </small>
+                  {excerpt && <small className="excerpt">{excerpt}</small>}
+                </div>
+                <time
+                  dateTime={updatedAt}
+                  title={new Date(updatedAt).toLocaleString()}
+                >
+                  {ago(updatedAt)}
+                </time>
+                <FiChevronRight />
+              </Link>
+            ),
+          )}
       </div>
     </section>
   );

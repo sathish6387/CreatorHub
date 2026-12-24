@@ -73,7 +73,6 @@ function ScriptEditorV2({ ref, shared = false }) {
   const [dirty, setDirty] = useState(false);
   const timer = useRef(null);
   const textareaRefs = useRef({});
-  const previous = useRef(scenes);
   const activeScene =
     scenes.find((scene) => scene.id === activeSceneId) || scenes[0];
   const wordCount = useMemo(() => wordsIn(scenes), [scenes]);
@@ -87,8 +86,7 @@ function ScriptEditorV2({ ref, shared = false }) {
       setSaveState("saving");
       const task = pending.current.then(async () => {
         try {
-          await record(id, nextScenes, nextId, previous.current);
-          previous.current = nextScenes;
+          await record(id, nextScenes, nextId);
           if (snapshot !== revision.current) return false;
           setDirty(false);
           setSaveState("saved");

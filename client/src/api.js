@@ -85,8 +85,8 @@ export async function logout() {
 }
 export function write(storageKey, value) {
   const key = storageKey.replace("creatorhub:", "");
-  return commit("workspace/" + key, "PUT", value, (data) => {
-    data[key] = value;
+  return commit("workspace/" + key, "PUT", value, (data, result) => {
+    data[key] = result.activity ? { ...value, ...result.activity } : value;
   });
 }
 export function deleteProject(id) {
@@ -110,7 +110,7 @@ function commit(path, method, value, apply) {
       value,
     });
     workspace.version = result.version;
-    apply(workspace.data);
+    apply(workspace.data, result);
     window.dispatchEvent(new Event("workspace-saved"));
   });
   queue = task.catch(() => {});

@@ -434,7 +434,6 @@ export default function Production({ project, view, title, initial }) {
         project.id,
         next,
         sceneIds.has(active) ? active : next[0].id,
-        scenes,
       );
       setScenes(next);
     });

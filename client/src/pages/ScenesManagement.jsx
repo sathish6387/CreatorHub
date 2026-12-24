@@ -65,7 +65,6 @@ export default function ScenesManagement() {
         id,
         next,
         next.some((s) => s.id === active) ? active : next[0].id,
-        scenes,
       );
       setScenes(next);
       edit(null);

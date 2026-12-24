@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { request } from "../api";
-import { record, loadScenes, renumber } from "../store";
+import { record, renumber } from "../store";
 import { Activity } from "./Dashboard";
 function fields(s) {
   return [
@@ -79,6 +79,7 @@ function Compare({ a, b }) {
 export default function Revisions({ project }) {
   const path = "projects/" + project.id + "/drafts";
   const [entries, setEntries] = useState([]),
+    [history, setHistory] = useState([]),
     [pair, setPair] = useState([]),
     [drafts, setDrafts] = useState(null);
   const [error, setError] = useState(""),
@@ -86,11 +87,21 @@ export default function Revisions({ project }) {
     [refresh, update] = useState(0);
   useEffect(() => {
     let active = true;
-    request(path)
-      .then((rows) => {
+    request(path + "?activity=1")
+      .then(({ entries: rows, history }) => {
         if (active) {
+          setHistory(history.map((event) => ({ ...event, p: project })));
           setEntries(rows);
-          setPair([rows[1]?._id || rows[0]?._id, rows[0]?._id]);
+          const target = new URLSearchParams(window.location.search).get(
+            "draft",
+          );
+          const index = refresh
+            ? 0
+            : Math.max(
+                0,
+                rows.findIndex((d) => d._id === target),
+              );
+          setPair([rows[index + 1]?._id || rows[index]?._id, rows[index]?._id]);
         }
       })
       .catch((e) => {
@@ -99,7 +110,7 @@ export default function Revisions({ project }) {
     return () => {
       active = false;
     };
-  }, [path, refresh]);
+  }, [path, refresh, project]);
   useEffect(() => {
     if (!pair[0]) return;
     let active = true;
@@ -131,7 +142,6 @@ export default function Revisions({ project }) {
         project.id,
         renumber(target.scenes),
         target.activeSceneId,
-        loadScenes(project),
         "Restored draft " + target.number,
       );
       update((n) => n + 1);
@@ -177,6 +187,10 @@ export default function Revisions({ project }) {
             </div>
             {ready && (
               <>
+                <p>
+                  Draft {drafts[1].number} · Saved by{" "}
+                  <strong>{drafts[1].author}</strong>
+                </p>
                 <details className="read-draft">
                   <summary>Read draft {drafts[0].number}</summary>
                   {drafts[0].scenes.map((scene) => (
@@ -211,7 +225,7 @@ export default function Revisions({ project }) {
           <p>Full drafts appear here after your next save.</p>
         )}
       </section>
-      <Activity items={[project]} all />
+      <Activity items={[project]} all history={history} />
     </>
   );
 }

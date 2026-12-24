@@ -208,7 +208,7 @@ test("sharing isolates projects, protects contacts and enforces role changes and
   const save = {
     version: 0,
     account: member.id,
-    value: { ...script, reason: "New cut" },
+    value: { ...script, scenes: [{ ...script.scenes[0], heading: "New cut" }] },
   };
   assert.equal((await shared("workspace/script:11", save, "PUT")).status, 403);
   assert.equal((await shared("workspace/pdf:11", save, "PUT")).status, 403);
@@ -261,9 +261,59 @@ test("sharing isolates projects, protects contacts and enforces role changes and
     const data = (await (await shared("workspace")).json()).data;
     assert.equal(Boolean(data["prep:11"]), role !== "artist");
   }
+  const alerts = async () => (await owner.send("script-alerts")).json();
+  const [notice] = await alerts();
+  assert.equal(notice.author, "Writer");
+  assert.equal(notice.project, "Shared");
+  assert.deepEqual(await (await other.send("script-alerts")).json(), []);
+  assert.equal((await shared("script-alerts")).status, 403);
+  const latest = await (await owner.send("workspace")).json();
+  assert.equal(latest.data["script:11"].history[0].author, "Writer");
+  assert.equal(latest.data["script:11"].history[0].role, "ad");
+  const edit = (version, heading) =>
+    shared(
+      "workspace/script:11",
+      {
+        ...save,
+        version,
+        value: { ...script, scenes: [{ ...script.scenes[0], heading }] },
+      },
+      "PUT",
+    );
+  assert.equal((await edit(0, "Stale")).status, 409);
+  assert.equal((await edit(1, "New cut")).status, 200);
+  assert.deepEqual(await alerts(), [notice]);
+  assert.equal((await edit(2, "Next cut")).status, 200);
+  await owner.send("script-alerts", notice, "PATCH");
+  const unread = await alerts();
+  assert.equal(unread.length, 1);
+  assert.notEqual(unread[0].draft, notice.draft);
+  await owner.send("script-alerts", unread[0], "PATCH");
+  assert.deepEqual(await alerts(), []);
+  const ownSave = await owner.send(
+    "workspace/script:11",
+    {
+      account: owner.id,
+      version: 3,
+      value: {
+        ...script,
+        scenes: [{ ...script.scenes[0], heading: "Owner edit" }],
+      },
+    },
+    "PUT",
+  );
+  assert.equal(ownSave.status, 200);
+  assert.deepEqual(await alerts(), []);
+  const activity = await (
+    await owner.send("projects/11/drafts?activity=1")
+  ).json();
+  assert.deepEqual(
+    activity.history.map((e) => e.author),
+    ["Owner", "Writer"],
+  );
   const prepSave = {
     ...save,
-    version: 1,
+    version: 4,
     value: { characters: [], cast: [], crew: [], locations: [] },
   };
   assert.equal(
@@ -289,7 +339,7 @@ test("sharing isolates projects, protects contacts and enforces role changes and
     (
       await owner.send(
         "projects/11",
-        { account: owner.id, version: 2 },
+        { account: owner.id, version: 5 },
         "DELETE",
       )
     ).status,
@@ -422,6 +472,7 @@ test(
     );
     await change.selectOption("ad");
     assert.ok((await update).ok());
+    await owner.goto(url);
     await writer.reload();
     await writer.locator(".team-header").getByText("Pre-production").click();
     await writer.locator(".prep").waitFor();
@@ -430,6 +481,20 @@ test(
     await writer.getByLabel("Scene heading").fill("EXT. VALLEY - DAWN");
     await writer.getByText("Saved", { exact: true }).waitFor();
     await writer.getByLabel("Back to project").click();
+    await owner.evaluate(() => window.dispatchEvent(new Event("focus")));
+    const alert = owner.getByRole("region", { name: "Script notifications" });
+    await alert.getByText("First light").waitFor();
+    await alert.getByText(/writer .*edited the script/i).waitFor();
+    await alert.getByRole("button", { name: "View changes" }).click();
+    await owner.locator(".feed").getByText("By writer · AD").first().waitFor();
+    await owner
+      .locator(".versions")
+      .getByText(/Saved by writer/)
+      .waitFor();
+    assert.deepEqual(
+      await (await owner.request.get(url + "/api/script-alerts")).json(),
+      [],
+    );
     await owner.goto(url + "/projects/42/script");
     assert.equal(
       await owner.getByLabel("Scene heading").inputValue(),
