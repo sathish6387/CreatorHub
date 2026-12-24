@@ -155,7 +155,7 @@ export function Gallery({ items, all, favorites, toggle, askDelete, section }) {
     </section>
   );
 }
-export function Activity({ items, all, history }) {
+export function Activity({ items, all, history, episode }) {
   const entries = history?.length ? history : updates(items);
   return (
     <section className="activity">
@@ -177,7 +177,12 @@ export function Activity({ items, all, history }) {
             ) => (
               <Link
                 key={i}
-                to={"/projects/" + p.id + "/script"}
+                to={
+                  "/projects/" +
+                  p.id +
+                  "/script" +
+                  (episode ? "?episode=" + episode.id : "")
+                }
                 state={{ sceneId }}
               >
                 <span className="event">
@@ -193,7 +198,8 @@ export function Activity({ items, all, history }) {
                   <b>{title}</b>
                   {author && (
                     <small>
-                      By {author} · {role === "ad" ? "AD" : "Owner"}
+                      By {author}
+                      {role ? " · " + (role === "ad" ? "AD" : "Owner") : ""}
                     </small>
                   )}
                   <small>
@@ -206,7 +212,7 @@ export function Activity({ items, all, history }) {
                   dateTime={updatedAt}
                   title={new Date(updatedAt).toLocaleString()}
                 >
-                  {ago(updatedAt)}
+                  {updatedAt ? ago(updatedAt) : "Earlier draft"}
                 </time>
                 <FiChevronRight />
               </Link>

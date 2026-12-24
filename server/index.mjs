@@ -144,6 +144,81 @@ function prepareSeries(value, old, project, shared) {
   value.unified = true;
   return true;
 }
+// Episode identity survives renaming, reordering and renumbering. Older scripts
+// without an episode ID belong to the original episode only.
+function episodeRows(draft, target) {
+  return (draft?.scenes || []).filter(
+    (s) => (s.episodeId || "original") === target,
+  );
+}
+function episodeEdit(previous, rows, id) {
+  if (!rows.length) return;
+  const before = new Map(previous.map((s) => [s.id, s]));
+  const content = (s) =>
+    JSON.stringify({ ...s, title: undefined, episodeId: undefined });
+  const scene = rows.find(
+    (s, i) => s.id !== previous[i]?.id || content(s) !== content(previous[i]),
+  );
+  if (!scene && previous.length === rows.length) return;
+  const focus = scene || rows.at(-1);
+  const label = !previous.length
+    ? "First draft"
+    : previous.length > rows.length
+      ? "Scene deleted"
+      : focus.title + (before.has(focus.id) ? " edited" : " added");
+  return { id, label, sceneId: focus.id, heading: focus.heading };
+}
+async function episodeHistory(drafts, filter, target) {
+  const entries = [];
+  let previous = [];
+  // Only older snapshots need scene comparisons. New saves index their changes.
+  const cursor = drafts.aggregate([
+    { $match: filter },
+    { $sort: { number: 1 } },
+    {
+      $project: {
+        author: 1,
+        role: 1,
+        at: 1,
+        label: 1,
+        episodeEdits: 1,
+        scenes: {
+          $cond: [
+            { $isArray: "$episodeEdits" },
+            "$$REMOVE",
+            {
+              $filter: {
+                input: "$scenes",
+                as: "s",
+                cond: {
+                  $eq: [{ $ifNull: ["$$s.episodeId", "original"] }, target],
+                },
+              },
+            },
+          ],
+        },
+      },
+    },
+  ]);
+  for await (const d of cursor) {
+    const edit = d.episodeEdits
+      ? d.episodeEdits.find((e) => e.id === target)
+      : episodeEdit(previous, d.scenes, target);
+    if (d.scenes) previous = d.scenes;
+    if (!edit) continue;
+    entries.push({
+      _id: d._id,
+      number: entries.length + 1,
+      author: d.author,
+      at: d.at,
+      role: d.role,
+      label: edit.label,
+      sceneId: edit.sceneId,
+      heading: edit.heading,
+    });
+  }
+  return entries.reverse();
+}
 const plan = z.array(
   z.object({
     id,
@@ -616,9 +691,10 @@ export async function makeApp(db, config = settings(process.env)) {
   });
   api.get("/projects/:id/drafts{/:draft}", async (req, res) => {
     const projectId = z.coerce.number().int().positive().parse(req.params.id);
+    const target = episode.shape.id.optional().parse(req.query.episode);
     const includeActivity = !req.params.draft && req.query.activity === "1";
     const projection = { ["versions." + projectId]: 1 };
-    if (includeActivity)
+    if (includeActivity && !target)
       projection["data.script:" + projectId + ".history"] = 1;
     const user = await users.findOne(
       { _id: req.owner, ...req.permission },
@@ -633,7 +709,28 @@ export async function makeApp(db, config = settings(process.env)) {
         { projection: { owner: 0 } },
       );
       if (!draft) return fail(res, 404, "Draft unavailable.");
+      if (target) {
+        const rows = episodeRows(draft, target);
+        if (!rows.length) return fail(res, 404, "Episode not in this draft.");
+        return res.json({ _id: draft._id, author: draft.author, scenes: rows });
+      }
       return res.json(draft);
+    }
+    if (target) {
+      const entries = await episodeHistory(
+        drafts,
+        { owner: req.owner, projectId, _id: { $in: ids } },
+        target,
+      );
+      const history = entries.map((d) => ({
+        author: d.author,
+        role: d.role,
+        updatedAt: d.at,
+        sceneId: d.sceneId,
+        heading: d.heading,
+        title: "Draft " + d.number + " · " + d.label,
+      }));
+      return res.json({ entries, history });
     }
     const entries = await drafts
       .find(
@@ -742,8 +839,9 @@ export async function makeApp(db, config = settings(process.env)) {
       .parse(req.body);
     if (account !== String(req.actor))
       return fail(res, 403, "Account changed. Reload before editing.");
-    const key = req.params.key,
-      value = validate(key, req.body.value);
+    const key = req.params.key;
+    const restore = key.startsWith("script:") && req.body.value?.restoreDraft;
+    let value = restore ? null : validate(key, req.body.value);
     const match = { _id: req.owner, version, ...req.permission };
     const existing = await users.findOne(match, {
       projection: { data: 1, name: 1, versions: 1, "team.id": 1 },
@@ -783,6 +881,42 @@ export async function makeApp(db, config = settings(process.env)) {
       }
     }
     const old = existing.data[key];
+    if (restore) {
+      if (req.access)
+        return fail(res, 403, "Only the owner can restore a draft.");
+      const projectId = Number(key.slice(7));
+      const target = episode.shape.id.parse(req.body.value.episodeId);
+      const current = old?.episodes?.find((e) => e.id === target);
+      if (
+        !existing.versions?.[projectId]?.includes(restore) ||
+        (!current && (old?.episodes || target !== "original")) ||
+        !existing.data.projects?.some(
+          (p) => p.id === projectId && p.type === "Web Series",
+        )
+      )
+        return fail(res, 404, "Episode draft unavailable.");
+      const draft = await drafts.findOne({
+        _id: restore,
+        owner: req.owner,
+        projectId,
+      });
+      const rows = episodeRows(draft, target);
+      if (
+        !rows.length ||
+        (draft.episodeEdits && !draft.episodeEdits.some((e) => e.id === target))
+      )
+        return fail(res, 404, "Episode draft unavailable.");
+      const active =
+        draft.episodes?.find((e) => e.id === target)?.activeSceneId ||
+        draft.activeSceneId;
+      value = screenplay.parse({
+        unified: true,
+        episodeId: current?.id,
+        scenes: rows,
+        activeSceneId: rows.some((s) => s.id === active) ? active : rows[0].id,
+        reason: "Restored episode " + (current?.number || 1),
+      });
+    }
     const author = req.identity?.name || existing.name;
     const isScript = key.startsWith("script:");
     if (
@@ -813,6 +947,16 @@ export async function makeApp(db, config = settings(process.env)) {
       const projectId = Number(key.split(":")[1]);
       const ids = existing.versions?.[projectId] || [];
       const stage = (data, label, at, author) => {
+        const episodeEdits = data.episodes?.flatMap((e) => {
+          const edit = episodeEdit(
+            episodeRows(old, e.id),
+            episodeRows(data, e.id),
+            e.id,
+          );
+          if (!edit) return [];
+          if (restore) edit.label = "Restored draft";
+          return [edit];
+        });
         staged.push({
           _id: randomBytes(16).toString("hex"),
           owner: req.owner,
@@ -822,6 +966,8 @@ export async function makeApp(db, config = settings(process.env)) {
           at,
           author,
           label,
+          ...(episodeEdits && { episodeEdits }),
+          ...(data === value && { role: req.access?.role || "owner" }),
           scenes: data.scenes,
           ...(data.episodes && { episodes: data.episodes }),
           activeSceneId: data.activeSceneId,
@@ -836,12 +982,14 @@ export async function makeApp(db, config = settings(process.env)) {
           new Date().toISOString(),
           author,
         );
+        const episodeId = staged.at(-1).episodeEdits?.[0]?.id;
         if (changed && req.access?.role === "ad") {
           const grant = req.access.id;
           update.$set["scriptAlerts." + projectId + "." + grant] = {
             projectId,
             grant,
             author,
+            ...(episodeId && { episodeId }),
             at: value.updatedAt,
             draft: staged.at(-1)._id,
           };
@@ -856,6 +1004,7 @@ export async function makeApp(db, config = settings(process.env)) {
           ];
           update.$set["team.$[peer].peerAlerts." + grant] = {
             author,
+            ...(episodeId && { episodeId }),
             at: value.updatedAt,
             draft: staged.at(-1)._id,
           };
@@ -866,6 +1015,7 @@ export async function makeApp(db, config = settings(process.env)) {
           ];
           update.$set["team.$[ad].scriptAlert"] = {
             author,
+            ...(episodeId && { episodeId }),
             at: value.updatedAt,
             draft: staged.at(-1)._id,
           };

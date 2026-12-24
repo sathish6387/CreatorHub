@@ -25,7 +25,7 @@ Open an episode to write, then use the episode selector to switch. The editor sa
 
 Use the download icon for one episode or **All episodes PDF** for the whole series in folder order. Every episode has a separate cover and restarts page numbering. Cover settings and watermarks are shared across the project.
 
-ADs can edit existing episodes. Team access, pre-production, budget and draft history belong to the series. Restoring a draft restores the entire series, including episode order and scene plans. Existing workspace size limits and the 500-script-page PDF limit apply to the combined series.
+ADs can edit existing episodes and compare drafts. Open **Script updates** on an episode row or select an episode on the updates page. Draft numbers and changes are tracked separately for each episode. Only the owner can restore a draft. Restoring replaces the chosen episode’s screenplay and scene plans, preserves earlier drafts, and leaves the episode list and all other scripts unchanged. Team access, pre-production and budget belong to the series. Existing workspace size limits and the 500-script-page PDF limit apply to the combined series.
 
 ## Writing and planning
 

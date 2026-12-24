@@ -133,8 +133,59 @@ test("series isolate episode writes, preserve legacy scripts and reject episode 
   ).json();
   assert.equal(revisions[0].episodes.length, 2);
   assert.equal(revisions.at(-1).episodes, undefined);
+  const history = async (id) =>
+    (
+      await request(
+        "projects/41/drafts?activity=1&episode=" + id,
+        undefined,
+        cookie,
+      )
+    ).json();
+  const first = await history("original");
+  assert.equal(first.entries.length, 1);
+  const list = await history(second);
+  assert.deepEqual(
+    list.entries.map((d) => d.number),
+    [2, 1],
+  );
+  const firstEdit = {
+    episodeId: "original",
+    activeSceneId: "one",
+    scenes: [{ ...scene, heading: "Keep this scene" }],
+  };
+  assert.equal((await put(41, firstEdit, 2)).status, 200);
+  const before = await history("original");
+  const state = async () =>
+    (await (await request("workspace", undefined, cookie)).json()).data[
+      "script:41"
+    ];
+  const saved = await state();
+  const restore = { episodeId: second, restoreDraft: list.entries[1]._id };
   assert.equal(
-    (await put(41, { episodes: [], scenes: [], activeSceneId: "empty" }, 2))
+    (await put(41, { ...restore, episodeId: "original" }, 3)).status,
+    404,
+  );
+  assert.equal((await put(41, restore, 3)).status, 200);
+  const restored = await state();
+  assert.deepEqual(restored.episodes[0], saved.episodes[0]);
+  assert.deepEqual(restored.scenes[0], saved.scenes[0]);
+  assert.equal(restored.scenes[1].heading, "Second");
+  assert.deepEqual(await history("original"), before);
+  assert.deepEqual(
+    (await history(second)).entries.map((e) => e.number),
+    [3, 2, 1],
+  );
+  // Simulate the old snapshot format without per-episode indexes.
+  await db
+    .collection("drafts")
+    .updateMany({ projectId: 41 }, { $unset: { episodeEdits: "" } });
+  assert.deepEqual(
+    (await history(second)).entries.map((e) => e.number),
+    [3, 2, 1],
+  );
+  assert.equal((await history("original")).entries.length, 2);
+  assert.equal(
+    (await put(41, { episodes: [], scenes: [], activeSceneId: "empty" }, 4))
       .status,
     200,
   );
@@ -263,6 +314,41 @@ test(
       if (process.env.SERIES_PREVIEW)
         await file.saveAs("../tmp/series-" + count + ".pdf");
     }
+    await open("Finale");
+    await action.fill("Only the finale changes.");
+    await click("Back to project");
+    await page
+      .getByRole("link", { name: "Script updates for episode 1" })
+      .click();
+    await page
+      .locator(".diff ins")
+      .filter({ hasText: "A train arrives." })
+      .waitFor();
+    await page.getByLabel("Episode history").selectOption({ index: 0 });
+    await page
+      .locator(".diff ins")
+      .filter({ hasText: "Only the finale changes." })
+      .waitFor();
+    await page.getByLabel("Episode history").selectOption({ index: 1 });
+    await page
+      .locator(".diff ins")
+      .filter({ hasText: "A train arrives." })
+      .waitFor();
+    page.once("dialog", (d) => {
+      assert.match(d.message(), /Episode 1 · Pilot only/);
+      return d.accept();
+    });
+    await click("Restore draft 1");
+    await page
+      .locator(".feed")
+      .getByText(/Draft 3 · Restored draft/)
+      .waitFor();
+    await page.reload();
+    await page.getByRole("link", { name: "Open script", exact: true }).click();
+    assert.equal(await action.inputValue(), "");
+    await click("Back to project");
+    await open("Finale");
+    assert.equal(await action.inputValue(), "Only the finale changes.");
   },
 );
 

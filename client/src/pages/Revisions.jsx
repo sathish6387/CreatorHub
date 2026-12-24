@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { request } from "../api";
-import { record, renumber, saveSeries } from "../store";
+import { Link, useSearchParams } from "react-router-dom";
+import { request, write } from "../api";
+import { record, renumber, episodesOf, scriptKey } from "../store";
 import { Activity } from "./Dashboard";
 function fields(s) {
   return [
@@ -101,7 +102,65 @@ function Compare({ a, b }) {
   );
 }
 export default function Revisions({ project, shared = false }) {
+  const [params, setParams] = useSearchParams();
+  if (project.type !== "Web Series")
+    return <DraftHistory project={project} shared={shared} />;
+  const list = episodesOf(project);
+  const path = "/projects/" + project.id + "/script";
+  if (!list.length)
+    return (
+      <section className="versions">
+        <h2>Script updates</h2>
+        <p>No episodes yet.</p>
+        <Link to={path}>Open episodes</Link>
+      </section>
+    );
+  const selected = params.get("episode");
+  const episode = selected ? list.find((e) => e.id === selected) : list[0];
+  return (
+    <>
+      <div className="episode-history">
+        <label>
+          Episode
+          <select
+            aria-label="Episode history"
+            value={episode?.id || ""}
+            onChange={(e) => setParams({ episode: e.target.value })}
+          >
+            {!episode && (
+              <option value="" disabled>
+                Select an episode
+              </option>
+            )}
+            {list.map((e) => (
+              <option key={e.id} value={e.id}>
+                Episode {e.number} · {e.title}
+              </option>
+            ))}
+          </select>
+        </label>
+        {episode && (
+          <Link className="glass" to={path + "?episode=" + episode.id}>
+            Open script
+          </Link>
+        )}
+      </div>
+      {episode ? (
+        <DraftHistory
+          key={episode.id}
+          project={project}
+          shared={shared}
+          episode={episode}
+        />
+      ) : (
+        <p>This episode is no longer available.</p>
+      )}
+    </>
+  );
+}
+function DraftHistory({ project, shared, episode }) {
   const path = "projects/" + project.id + "/drafts";
+  const scope = episode ? "episode=" + episode.id : "";
   const [entries, setEntries] = useState([]),
     [history, setHistory] = useState([]),
     [pair, setPair] = useState([]),
@@ -111,7 +170,7 @@ export default function Revisions({ project, shared = false }) {
     [refresh, update] = useState(0);
   useEffect(() => {
     let active = true;
-    request(path + "?activity=1")
+    request(path + "?activity=1" + (scope ? "&" + scope : ""))
       .then(({ entries: rows, history }) => {
         if (active) {
           setHistory(history.map((event) => ({ ...event, p: project })));
@@ -134,13 +193,22 @@ export default function Revisions({ project, shared = false }) {
     return () => {
       active = false;
     };
-  }, [path, refresh, project]);
+  }, [path, refresh, project, scope]);
   useEffect(() => {
     if (!pair[0]) return;
     let active = true;
-    Promise.all(pair.map((id) => request(path + "/" + id)))
+    Promise.all(
+      pair.map((id) => request(path + "/" + id + (scope ? "?" + scope : ""))),
+    )
       .then((data) => {
-        if (active) setDrafts(data);
+        if (active)
+          setDrafts(
+            data.map((d) => ({
+              ...d,
+              number:
+                entries.find((row) => row._id === d._id)?.number ?? d.number,
+            })),
+          );
       })
       .catch((e) => {
         if (active) setError(e.message);
@@ -148,7 +216,7 @@ export default function Revisions({ project, shared = false }) {
     return () => {
       active = false;
     };
-  }, [path, pair]);
+  }, [path, pair, scope, entries]);
   const ready = drafts && pair.every((id, i) => drafts[i]._id === id);
   async function restore() {
     const target = drafts[0];
@@ -156,8 +224,12 @@ export default function Revisions({ project, shared = false }) {
       !window.confirm(
         "Restore draft " +
           target.number +
-          (project.type === "Web Series"
-            ? " for the entire series, including all episodes and scene plans?"
+          (episode
+            ? " for Episode " +
+              episode.number +
+              " · " +
+              episode.title +
+              " only? This replaces its script and scene plans. Other episodes stay unchanged."
             : " including its scene plans?") +
           " Your current version will remain in history.",
       )
@@ -165,25 +237,11 @@ export default function Revisions({ project, shared = false }) {
       return;
     setBusy(true);
     try {
-      if (project.type === "Web Series") {
-        const episodes = target.episodes ?? [
-          {
-            id: "original",
-            number: 1,
-            title: "Original script",
-            activeSceneId: target.activeSceneId,
-          },
-        ];
-        await saveSeries(
-          project.id,
-          episodes,
-          target.scenes.map((s) => ({
-            ...s,
-            episodeId: s.episodeId || "original",
-          })),
-          "Restored draft " + target.number,
-          target.activeSceneId,
-        );
+      if (episode) {
+        await write(scriptKey(project.id), {
+          episodeId: episode.id,
+          restoreDraft: target._id,
+        });
       } else
         await record(
           project.id,
@@ -274,7 +332,9 @@ export default function Revisions({ project, shared = false }) {
           <p>Full drafts appear here after your next save.</p>
         )}
       </section>
-      <Activity items={[project]} all history={history} />
+      {(!episode || history.length > 0) && (
+        <Activity items={[project]} all history={history} episode={episode} />
+      )}
     </>
   );
 }

@@ -146,7 +146,8 @@ export default function Invitations() {
               "/projects/" +
               projectId +
               "/updates?draft=" +
-              draft,
+              draft +
+              (invite.episodeId ? "&episode=" + invite.episodeId : ""),
           );
           return;
         }

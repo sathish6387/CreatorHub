@@ -250,6 +250,13 @@ export default function Episodes({
                 {e.updatedAt ? " · " + ago(e.updatedAt) : ""}
               </p>
             </Link>
+            <Link
+              className="episode-updates"
+              aria-label={"Script updates for episode " + e.number}
+              to={base + "/updates?episode=" + e.id}
+            >
+              Script updates
+            </Link>
             {!shared && (
               <div className="episode-icons">
                 {action(
