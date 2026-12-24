@@ -44,14 +44,18 @@ export default function Invitations() {
       const next = [
         ...rows
           .flatMap((g) =>
-            [g.scriptAlert, ...(g.peerAlerts || [])]
+            [...(g.scriptAlerts ?? [g.scriptAlert]), ...(g.peerAlerts || [])]
               .filter(Boolean)
               .map((alert) => ({
                 ...alert,
                 project: g.project,
                 projectId: g.projectId,
                 grant: g.id,
-                id: "shared-edit-" + g.id + "-" + (alert.writer || "owner"),
+                id:
+                  "shared-edit-" +
+                  g.id +
+                  "-" +
+                  (alert.session || alert.writer || "owner"),
                 owner: alert.author,
                 shared: true,
               })),
@@ -59,7 +63,7 @@ export default function Invitations() {
           .sort((a, b) => b.at.localeCompare(a.at)),
         ...alerts.map((a) => ({
           ...a,
-          id: "edit-" + a.grant,
+          id: "edit-" + (a.session || a.grant),
           owner: a.author,
         })),
         ...rows.filter((g) => !g.accepted),
@@ -131,14 +135,20 @@ export default function Invitations() {
     setError("");
     try {
       if (invite.draft) {
-        const { projectId, grant, draft } = invite;
+        const { projectId, grant, draft, session } = invite;
         if (invite.shared)
           await request("team/" + grant + "/script-alert", "PATCH", {
             draft,
+            session,
             writer: invite.writer,
           });
         else
-          await request("script-alerts", "PATCH", { projectId, grant, draft });
+          await request("script-alerts", "PATCH", {
+            projectId,
+            grant,
+            draft,
+            session,
+          });
         if (action === "view") {
           // Load the correct workspace and the exact revision in the notification.
           window.location.assign(
@@ -250,7 +260,11 @@ export default function Invitations() {
                 <p>
                   <strong>{invite.author}</strong> (
                   {invite.shared && !invite.writer ? "Owner" : "AD"}) edited the
-                  script ·{" "}
+                  script
+                  {invite.episodeNumber
+                    ? " · Episode " + invite.episodeNumber
+                    : ""}
+                  {invite.saves > 1 ? " · " + invite.saves + " saves" : ""} ·{" "}
                   <time
                     dateTime={invite.at}
                     title={new Date(invite.at).toLocaleString()}

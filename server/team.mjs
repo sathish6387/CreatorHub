@@ -165,6 +165,13 @@ export async function installTeam(api, users) {
         const ids = permittedIds(scope, grant);
         if (ids && !ids.length) continue;
         const visible = (alert) => !ids || ids.includes(alert?.episodeId);
+        const activeAD = grant.accepted && grant.role === "ad";
+        const sessions = activeAD
+          ? (grant.sessionAlerts || []).filter(visible).reverse()
+          : [];
+        const ownerEdits = sessions.filter((alert) => !alert.writer);
+        if (activeAD && grant.scriptAlert && visible(grant.scriptAlert))
+          ownerEdits.push(grant.scriptAlert);
         result.push({
           episodes: scope.episodes
             ?.filter((e) => ids.includes(e.id))
@@ -175,15 +182,16 @@ export async function installTeam(api, users) {
           id: grant.id,
           accepted: grant.accepted,
           role: grant.role,
-          scriptAlert:
-            grant.accepted && grant.role === "ad" && visible(grant.scriptAlert)
-              ? grant.scriptAlert
-              : undefined,
+          scriptAlert: ownerEdits[0],
+          scriptAlerts: activeAD ? ownerEdits : undefined,
           peerAlerts:
             grant.accepted && grant.role === "ad"
-              ? Object.entries(grant.peerAlerts || {})
-                  .filter(([, alert]) => visible(alert))
-                  .map(([writer, alert]) => ({ ...alert, writer }))
+              ? [
+                  ...sessions.filter((alert) => alert.writer),
+                  ...Object.entries(grant.peerAlerts || {})
+                    .filter(([, alert]) => visible(alert))
+                    .map(([writer, alert]) => ({ ...alert, writer })),
+                ]
               : undefined,
           project: project.name,
           owner: owner.name,
@@ -195,16 +203,30 @@ export async function installTeam(api, users) {
   });
   api.patch("/team/:id/script-alert", async (req, res) => {
     const writer = z.uuid().optional().parse(req.body.writer);
-    const field = writer ? "peerAlerts." + writer : "scriptAlert";
-    const match = {
+    const session = z
+      .string()
+      .regex(/^[a-f0-9]{32}$/)
+      .optional()
+      .parse(req.body.session);
+    const draft = z
+      .string()
+      .regex(/^[a-f0-9]{32}$/)
+      .parse(req.body.draft);
+    const recipient = {
       id: z.uuid().parse(req.params.id),
       member: String(req.actor),
       accepted: true,
       role: "ad",
-      [field + ".draft"]: z
-        .string()
-        .regex(/^[a-f0-9]{32}$/)
-        .parse(req.body.draft),
+    };
+    await users.updateOne(
+      { team: { $elemMatch: recipient } },
+      { $pull: { "team.$.sessionAlerts": session ? { session } : { draft } } },
+    );
+    if (session) return res.json({ ok: true });
+    const field = writer ? "peerAlerts." + writer : "scriptAlert";
+    const match = {
+      ...recipient,
+      [field + ".draft"]: draft,
     };
     await users.updateOne(
       { team: { $elemMatch: match } },
@@ -325,7 +347,11 @@ export async function installTeam(api, users) {
             },
             ...(value &&
               value !== "ad" && {
-                $unset: { "team.$.scriptAlert": "", "team.$.peerAlerts": "" },
+                $unset: {
+                  "team.$.scriptAlert": "",
+                  "team.$.peerAlerts": "",
+                  "team.$.sessionAlerts": "",
+                },
               }),
           },
     );

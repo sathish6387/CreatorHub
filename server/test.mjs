@@ -975,12 +975,15 @@ test("sharing isolates projects, protects contacts and enforces role changes and
   assert.equal((await edit(2, "Next cut")).status, 200);
   await other.send(acknowledge, firstPeerAlert, "PATCH");
   assert.equal((await peerAlerts(peer)).length, 1);
-  assert.notEqual((await peerAlerts(other))[0].draft, firstPeerAlert.draft);
-  await owner.send("script-alerts", notice, "PATCH");
+  assert.deepEqual(await peerAlerts(other), []);
+  assert.equal((await peerAlerts(peer))[0].session, firstPeerAlert.session);
+  assert.notEqual((await peerAlerts(peer))[0].draft, firstPeerAlert.draft);
   const unread = await alerts();
   assert.equal(unread.length, 1);
   assert.notEqual(unread[0].draft, notice.draft);
-  await owner.send("script-alerts", unread[0], "PATCH");
+  assert.equal(unread[0].session, notice.session);
+  assert.equal(unread[0].saves, 2);
+  await owner.send("script-alerts", notice, "PATCH");
   assert.deepEqual(await alerts(), []);
   const ownSave = await owner.send(
     "workspace/script:11",
@@ -1016,9 +1019,53 @@ test("sharing isolates projects, protects contacts and enforces role changes and
     activity.history.map((e) => e.author),
     ["Owner", "Writer"],
   );
+  const ownEdit = async (version, heading) => {
+    const result = await owner.send(
+      "workspace/script:11",
+      {
+        account: owner.id,
+        version,
+        value: { ...script, scenes: [{ ...script.scenes[0], heading }] },
+      },
+      "PUT",
+    );
+    assert.equal(result.status, 200);
+  };
+  await member.send(accept + "/script-alert", ownerNotice, "PATCH");
+  await ownEdit(4, "Owner continues");
+  assert.equal(await adAlert(), undefined);
+  const peerInbox = async () =>
+    (await (await peer.send("team")).json())[0].scriptAlerts;
+  assert.equal((await peerInbox()).length, 1);
+  assert.notEqual((await peerInbox())[0].draft, ownerNotice.draft);
+  const expire = () =>
+    db.collection("users").updateOne(
+      { name: "Owner" },
+      {
+        $set: {
+          "alertHeads.11.film.at": new Date(Date.now() - 301000).toISOString(),
+        },
+      },
+    );
+  await expire();
+  await ownEdit(5, "Second session");
+  assert.notEqual((await adAlert()).session, ownerNotice.session);
+  assert.equal((await peerInbox()).length, 2);
+  await member.send(accept + "/script-alert", ownerNotice, "PATCH");
+  assert.equal((await adAlert()).author, "Owner");
+  assert.equal((await edit(6, "Writer returns")).status, 200);
+  const [again] = await alerts();
+  assert.notEqual(again.session, notice.session);
+  await owner.send("script-alerts", again, "PATCH");
+  assert.equal((await edit(7, "Writer continues")).status, 200);
+  assert.deepEqual(await alerts(), []);
+  await expire();
+  assert.equal((await edit(8, "Writer next session")).status, 200);
+  assert.equal((await alerts()).length, 1);
+  assert.equal((await peerAlerts(peer)).length, 3);
   const prepSave = {
     ...save,
-    version: 4,
+    version: 9,
     value: { characters: [], cast: [], crew: [], locations: [] },
   };
   assert.equal(
@@ -1046,7 +1093,7 @@ test("sharing isolates projects, protects contacts and enforces role changes and
     (
       await owner.send(
         "projects/11",
-        { account: owner.id, version: 5 },
+        { account: owner.id, version: 10 },
         "DELETE",
       )
     ).status,
@@ -1056,6 +1103,8 @@ test("sharing isolates projects, protects contacts and enforces role changes and
   const user = await db.collection("users").findOne({ name: "Owner" });
   assert.ok(user.team.every((g) => g.projectId === 12));
   assert.equal(user.feedback?.[11], undefined);
+  assert.equal(user.alertHeads?.[11], undefined);
+  assert.deepEqual(user.ownerAlerts, []);
 });
 
 test(
@@ -1204,6 +1253,8 @@ test(
       ).ok(),
     );
     await peer.goto(url);
+    await writer.getByLabel("Scene heading").fill("EXT. VALLEY");
+    await writer.getByText("Saved", { exact: true }).waitFor();
     await writer.getByLabel("Scene heading").fill("EXT. VALLEY - DAWN");
     await writer.getByText("Saved", { exact: true }).waitFor();
     await writer.getByLabel("Back to project").click();
@@ -1212,6 +1263,7 @@ test(
       name: "Script notifications",
     });
     await peerNotice.getByText(/writer \(AD\) edited the script/i).waitFor();
+    await peerNotice.getByText(/2 saves/).waitFor();
     await peerNotice.getByRole("button", { name: "View changes" }).click();
     await peer
       .locator(".versions")
@@ -1225,6 +1277,7 @@ test(
     const alert = owner.getByRole("region", { name: "Script notifications" });
     await alert.getByText("First light").waitFor();
     await alert.getByText(/writer .*edited the script/i).waitFor();
+    await alert.getByText(/2 saves/).waitFor();
     await alert.getByRole("button", { name: "View changes" }).click();
     await owner.locator(".feed").getByText("By writer · AD").first().waitFor();
     await owner
@@ -1718,7 +1771,11 @@ test(
     await page.getByText("Start your first project").waitFor();
     const nav = page.getByRole("navigation", { name: "Workspace" });
     async function checkNav(label) {
-      await nav.locator('[aria-current="page"]').waitFor();
+      // Wait for the requested route, since the previous page can still be active during navigation.
+      await nav
+        .getByRole("link", { name: label, exact: true })
+        .and(nav.locator('[aria-current="page"]'))
+        .waitFor();
       assert.equal(
         await nav.locator('[aria-current="page"]').getAttribute("aria-label"),
         label,

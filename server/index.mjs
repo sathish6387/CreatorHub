@@ -743,6 +743,7 @@ export async function makeApp(db, config = settings(process.env)) {
       {
         projection: {
           scriptAlerts: 1,
+          ownerAlerts: 1,
           "data.projects.id": 1,
           "data.projects.name": 1,
         },
@@ -754,19 +755,38 @@ export async function makeApp(db, config = settings(process.env)) {
     );
     res.json(
       alerts
+        .concat(owner?.ownerAlerts || [])
         .filter((a) => projects.has(a.projectId))
         .map((a) => ({ ...a, project: projects.get(a.projectId) }))
         .sort((a, b) => b.at.localeCompare(a.at)),
     );
   });
   api.patch("/script-alerts", async (req, res) => {
-    const { projectId, grant, draft } = z
+    const { projectId, grant, draft, session } = z
       .object({
         projectId: pid,
         grant: z.uuid(),
+        session: z
+          .string()
+          .regex(/^[a-f0-9]{32}$/)
+          .optional(),
         draft: text.regex(/^[a-f0-9]{32}$/),
       })
       .parse(req.body);
+    await users.updateOne(
+      { _id: req.owner },
+      {
+        $pull: {
+          ownerAlerts: {
+            projectId,
+            grant,
+            ...(session ? { session } : { draft }),
+          },
+        },
+      },
+    );
+    if (session) return res.json({ ok: true });
+    // Keep acknowledgments working for notifications predating sessions.
     const path = "scriptAlerts." + projectId + "." + grant;
     // A newer save may arrive while the owner is reading an older notification.
     await users.updateOne(
@@ -892,6 +912,7 @@ export async function makeApp(db, config = settings(process.env)) {
           "data.projects": { id: projectId },
           "data.stars": projectId,
           team: { projectId },
+          ownerAlerts: { projectId },
         },
         $unset: {
           ["feedback." + projectId]: "",
@@ -902,6 +923,7 @@ export async function makeApp(db, config = settings(process.env)) {
           ["data.pdf:" + projectId]: "",
           ["versions." + projectId]: "",
           ["scriptAlerts." + projectId]: "",
+          ["alertHeads." + projectId]: "",
         },
         $inc: { version: 1 },
       },
@@ -930,7 +952,14 @@ export async function makeApp(db, config = settings(process.env)) {
     let value = restore ? null : validate(key, req.body.value);
     const match = { _id: req.owner, version, ...req.permission };
     const existing = await users.findOne(match, {
-      projection: { data: 1, name: 1, versions: 1, "team.id": 1 },
+      projection: {
+        data: 1,
+        name: 1,
+        versions: 1,
+        "team.id": 1,
+        "team.projectId": 1,
+        alertHeads: 1,
+      },
     });
     if (!existing)
       return fail(
@@ -1194,61 +1223,88 @@ export async function makeApp(db, config = settings(process.env)) {
           };
         }
         const episodeId = latest.episodeEdits?.[0]?.id;
-        if (changed && req.access?.role === "ad") {
-          const grant = req.access.id;
-          update.$set["scriptAlerts." + projectId + "." + grant] = {
-            projectId,
-            grant,
-            author,
-            ...(episodeId && { episodeId }),
-            at: value.updatedAt,
-            draft: staged.at(-1)._id,
+        if (
+          changed &&
+          (!value.episodes || episodeId) &&
+          existing.team?.some((g) => g.projectId === projectId)
+        ) {
+          const scope = episodeId || "film";
+          const previous = existing.alertHeads?.[projectId]?.[scope];
+          const writer = req.access?.id || "owner";
+          const at = value.updatedAt;
+          const boundary = !!restore || /^Restored/i.test(value.reason || "");
+          const elapsed = Date.parse(at) - Date.parse(previous?.at);
+          const continuing =
+            !boundary &&
+            !previous?.boundary &&
+            previous?.writer === writer &&
+            elapsed >= 0 &&
+            elapsed < 300000 &&
+            previous.at.slice(0, 10) === at.slice(0, 10);
+          const session = continuing ? previous.session : latest._id;
+          // This cursor survives acknowledgement. Later saves only refresh an
+          // existing unread alert, never add the recipient back to the session.
+          update.$set["alertHeads." + projectId + "." + scope] = {
+            session,
+            writer,
+            at,
+            boundary,
           };
-          // Keep one unread revision per writer, independent of the owner's alerts.
-          options.arrayFilters = [
-            {
-              "peer.projectId": projectId,
-              "peer.role": "ad",
-              "peer.accepted": true,
-              "peer.member": { $ne: String(req.actor) },
-              ...(value.episodes && {
-                $or: [
-                  { "peer.episodeIds": episodeId || "unassigned" },
-                  { "peer.episodeIds": { $exists: false } },
-                ],
-              }),
-            },
-          ];
-          update.$set["team.$[peer].peerAlerts." + grant] = {
+          const alert = {
+            session,
+            saves: 1,
             author,
-            ...(episodeId && { episodeId }),
-            at: value.updatedAt,
-            draft: staged.at(-1)._id,
+            at,
+            draft: latest._id,
+            ...(episodeId && {
+              episodeId,
+              episodeNumber: value.episodes.find((e) => e.id === episodeId)
+                ?.number,
+            }),
           };
-        } else if (changed && !req.access && existing.team?.length) {
-          // Store each AD's unread draft on their own grant in the same write.
-          options.arrayFilters = [
-            {
-              "ad.projectId": projectId,
-              "ad.role": "ad",
-              "ad.accepted": true,
-              ...(value.episodes && {
-                "ad.episodeIds": episodeId || "unassigned",
-              }),
-            },
-          ];
-          update.$set["team.$[ad].scriptAlert"] = {
-            author,
-            ...(episodeId && { episodeId }),
-            at: value.updatedAt,
-            draft: staged.at(-1)._id,
+          const recipient = {
+            "ad.projectId": projectId,
+            "ad.role": "ad",
+            "ad.accepted": true,
+            "ad.member": { $ne: String(req.actor) },
+            ...(episodeId && {
+              $or: [
+                { "ad.episodeIds": episodeId },
+                { "ad.episodeIds": { $exists: false } },
+              ],
+            }),
           };
+          options.arrayFilters = [recipient];
+          if (continuing) {
+            recipient["ad.sessionAlerts.session"] = session;
+            options.arrayFilters.push({ "notice.session": session });
+            update.$set["team.$[ad].sessionAlerts.$[notice].draft"] =
+              latest._id;
+            update.$set["team.$[ad].sessionAlerts.$[notice].at"] = at;
+            update.$inc["team.$[ad].sessionAlerts.$[notice].saves"] = 1;
+            if (req.access) {
+              options.arrayFilters.push({ "ownerNotice.session": session });
+              update.$set["ownerAlerts.$[ownerNotice].draft"] = latest._id;
+              update.$set["ownerAlerts.$[ownerNotice].at"] = at;
+              update.$inc["ownerAlerts.$[ownerNotice].saves"] = 1;
+            }
+          } else {
+            update.$push = {
+              "team.$[ad].sessionAlerts": {
+                ...alert,
+                ...(req.access && { writer }),
+              },
+            };
+            if (req.access)
+              update.$push.ownerAlerts = { ...alert, projectId, grant: writer };
+          }
         }
       }
       if (staged.length) {
         // Publish immutable revisions with the same version check as the current draft.
         await drafts.insertMany(staged);
         update.$push = {
+          ...update.$push,
           ["versions." + projectId]: { $each: staged.map((d) => d._id) },
         };
       }
