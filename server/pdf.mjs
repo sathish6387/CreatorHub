@@ -66,9 +66,30 @@ export async function exportPdf(req, res) {
   const doc = z
     .object({
       pages,
+      episodes: z
+        .array(
+          z.object({
+            start: z.number().int().nonnegative(),
+            number: z.number().int().positive().max(9999),
+            title: field.min(1),
+          }),
+        )
+        .min(1)
+        .max(500)
+        .optional(),
       cover: coverSchema.optional(),
       watermark: watermarkSchema.optional(),
     })
+    .refine(
+      (d) =>
+        !d.episodes ||
+        (d.cover &&
+          d.episodes.every(
+            (e, i) =>
+              e.start < d.pages.length &&
+              (i === 0 ? e.start === 0 : e.start > d.episodes[i - 1].start),
+          )),
+    )
     .parse(req.body);
   if (running)
     return res
@@ -106,7 +127,7 @@ export async function exportPdf(req, res) {
         footer img{max-height:100%;max-width:3.5in;object-fit:contain}
       </style>`,
     );
-    await page.evaluate(async ({ pages, cover, watermark }) => {
+    await page.evaluate(async ({ pages, cover, watermark, episodes }) => {
       await Promise.all(Array.from(document.fonts, (face) => face.load()));
       await document.fonts.ready;
       let logo;
@@ -141,10 +162,15 @@ export async function exportPdf(req, res) {
         }
         return sheet;
       }
-      if (cover) {
+      function addCover(episode) {
         const sheet = newSheet();
         const credits = add(sheet, "article");
         add(credits, "h1", cover.title);
+        if (episode) {
+          const subtitle = add(credits, "strong");
+          add(subtitle, "small", "EPISODE " + episode.number);
+          subtitle.append(episode.title);
+        }
         for (const [label, value] of [
           ["Written by", cover.writer],
           ["Directed by", cover.director],
@@ -183,7 +209,15 @@ export async function exportPdf(req, res) {
             credits.style.fontSize = pt + "pt";
         }
       }
-      pages.forEach((rows, i) => {
+      if (cover && !episodes) addCover();
+      const starts = new Map(episodes?.map((e) => [e.start, e]));
+      let offset = 0;
+      pages.forEach((rows, index) => {
+        if (starts.has(index)) {
+          addCover(starts.get(index));
+          offset = index;
+        }
+        const i = index - offset;
         const sheet = newSheet();
         function place(text, left, top, bold) {
           const el = document.createElement("div");

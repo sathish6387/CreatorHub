@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { request } from "../api";
-import { record, renumber } from "../store";
+import { record, renumber, saveSeries } from "../store";
 import { Activity } from "./Dashboard";
 function fields(s) {
   return [
@@ -18,6 +18,19 @@ function fields(s) {
   ].filter(([, v]) => v);
 }
 function Compare({ a, b }) {
+  const outline = (draft) =>
+    (draft.episodes || [])
+      .map(
+        (e) =>
+          "Episode " +
+          e.number +
+          " · " +
+          e.title +
+          (e.complete ? " (complete)" : ""),
+      )
+      .join(" / ");
+  const before = outline(a),
+    after = outline(b);
   const left = new Map(a.scenes.map((s, i) => [s.id, { s, i }]));
   const right = new Map(b.scenes.map((s, i) => [s.id, { s, i }]));
   const changes = [...new Set([...right.keys(), ...left.keys()])]
@@ -72,7 +85,18 @@ function Compare({ a, b }) {
     .filter(Boolean);
   return (
     <div className="diff">
-      {changes.length ? changes : <p>No differences between these drafts.</p>}
+      {before !== after && (
+        <article>
+          <h3>Episode list</h3>
+          <div>
+            <del>{before || "No episodes"}</del>
+            <ins>{after || "No episodes"}</ins>
+          </div>
+        </article>
+      )}
+      {changes.length
+        ? changes
+        : before === after && <p>No differences between these drafts.</p>}
     </div>
   );
 }
@@ -132,18 +156,41 @@ export default function Revisions({ project, shared = false }) {
       !window.confirm(
         "Restore draft " +
           target.number +
-          " including its scene plans? Your current version will remain in history.",
+          (project.type === "Web Series"
+            ? " for the entire series, including all episodes and scene plans?"
+            : " including its scene plans?") +
+          " Your current version will remain in history.",
       )
     )
       return;
     setBusy(true);
     try {
-      await record(
-        project.id,
-        renumber(target.scenes),
-        target.activeSceneId,
-        "Restored draft " + target.number,
-      );
+      if (project.type === "Web Series") {
+        const episodes = target.episodes ?? [
+          {
+            id: "original",
+            number: 1,
+            title: "Original script",
+            activeSceneId: target.activeSceneId,
+          },
+        ];
+        await saveSeries(
+          project.id,
+          episodes,
+          target.scenes.map((s) => ({
+            ...s,
+            episodeId: s.episodeId || "original",
+          })),
+          "Restored draft " + target.number,
+          target.activeSceneId,
+        );
+      } else
+        await record(
+          project.id,
+          renumber(target.scenes),
+          target.activeSceneId,
+          "Restored draft " + target.number,
+        );
       update((n) => n + 1);
     } catch (e) {
       setError(e.message);

@@ -308,12 +308,22 @@ export function sharedProfile(req, owner) {
   } else if (screenplay) {
     data["script:" + id] = {
       unified: true,
-      scenes: screenplay.scenes.map(({ id, title, heading, blocks }) => ({
-        id,
-        title,
-        heading,
-        blocks,
-      })),
+      ...(screenplay.episodes && {
+        episodes: screenplay.episodes.map(({ id, number, title }) => ({
+          id,
+          number,
+          title,
+        })),
+      }),
+      scenes: screenplay.scenes.map(
+        ({ id, title, heading, blocks, episodeId }) => ({
+          id,
+          episodeId,
+          title,
+          heading,
+          blocks,
+        }),
+      ),
     };
   }
   return {

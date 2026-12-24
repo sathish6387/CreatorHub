@@ -261,6 +261,8 @@ export default function Prep({ project }) {
         </Suspense>
       ) : view === "directory" ? (
         <Directory project={project} />
+      ) : project.type === "Web Series" && !loadScenes(project).length ? (
+        <p>Add an episode before planning the shoot.</p>
       ) : (
         <Production
           project={project}

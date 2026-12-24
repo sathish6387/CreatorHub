@@ -31,6 +31,7 @@ const jpeg = text
   .max(320000)
   .regex(/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+={0,2}$/);
 const scene = z.object({
+  episodeId: id.optional(),
   sceneTitle: text.trim().optional(),
   location: text.optional(),
   description: text.optional(),
@@ -52,14 +53,97 @@ const event = z.object({
   updatedAt: z.iso.datetime(),
   excerpt: text.max(150).optional(),
 });
-const screenplay = z.object({
-  unified: z.boolean().optional(),
-  scenes: z.array(scene).min(1),
+const episode = z.object({
+  id: z.union([z.uuid(), z.literal("original")]),
+  number: z.number().int().min(1).max(9999),
+  title: text.trim().min(1).max(120),
   activeSceneId: id,
+  complete: z.boolean().default(false),
   updatedAt: z.iso.datetime().optional(),
-  reason: text.max(120).optional(),
-  history: z.array(event).max(60).optional(),
 });
+const screenplay = z
+  .object({
+    episodes: z.array(episode).optional(),
+    episodeId: episode.shape.id.optional(),
+    unified: z.boolean().optional(),
+    scenes: z.array(scene),
+    activeSceneId: id,
+    updatedAt: z.iso.datetime().optional(),
+    reason: text.max(120).optional(),
+    history: z.array(event).max(60).optional(),
+  })
+  .refine((v) => v.scenes.length > 0 || v.episodes?.length === 0);
+
+// An editor sends just its own scenes. Resolve the other episodes from the
+// version-checked database record and retain their order and active scenes.
+function prepareSeries(value, old, project, shared) {
+  const series = project?.type === "Web Series";
+  const hasEpisode =
+    value.episodes || value.episodeId || value.scenes.some((s) => s.episodeId);
+  if (!series) return !hasEpisode;
+  if (value.episodeId) {
+    const target = value.episodeId;
+    const list = old?.episodes;
+    if (
+      !list?.some((e) => e.id === target) ||
+      !value.scenes.length ||
+      !value.scenes.some((s) => s.id === value.activeSceneId)
+    )
+      return false;
+    const incoming = value.scenes.map((s) => ({ ...s, episodeId: target }));
+    value.episodes = list.map((e) =>
+      e.id === target ? { ...e, activeSceneId: value.activeSceneId } : e,
+    );
+    value.scenes = [
+      ...old.scenes.filter((s) => s.episodeId !== target),
+      ...incoming,
+    ];
+    delete value.episodeId;
+  } else if (
+    shared &&
+    (old?.episodes ||
+      (value.episodes &&
+        (value.episodes.length !== 1 || value.episodes[0].id !== "original")))
+  )
+    return false;
+  if (!value.episodes) return !old?.episodes && !hasEpisode;
+  const list = value.episodes;
+  if (
+    new Set(list.map((e) => e.id)).size !== list.length ||
+    new Set(list.map((e) => e.number)).size !== list.length ||
+    new Set(value.scenes.map((s) => s.id)).size !== value.scenes.length
+  )
+    return false;
+  const groups = new Map(list.map((e) => [e.id, []]));
+  for (const s of value.scenes) {
+    if (!groups.has(s.episodeId)) return false;
+    groups.get(s.episodeId).push(s);
+  }
+  const now = new Date().toISOString();
+  for (const e of list) {
+    const rows = groups.get(e.id);
+    if (!rows.length) return false;
+    if (!rows.some((s) => s.id === e.activeSceneId))
+      e.activeSceneId = rows[0].id;
+    rows.forEach((s, i) => {
+      s.title = "Episode " + e.number + " · Scene " + (i + 1);
+    });
+    const previous = old?.episodes?.find((p) => p.id === e.id);
+    e.updatedAt =
+      previous &&
+      JSON.stringify(old.scenes.filter((s) => s.episodeId === e.id)) ===
+        JSON.stringify(rows) &&
+      previous.title === e.title &&
+      previous.complete === e.complete
+        ? previous.updatedAt
+        : now;
+  }
+  value.scenes = [...groups.values()].flat();
+  if (!value.scenes.some((s) => s.id === value.activeSceneId))
+    value.activeSceneId = value.scenes[0]?.id || "empty";
+  value.unified = true;
+  return true;
+}
 const plan = z.array(
   z.object({
     id,
@@ -264,12 +348,25 @@ function scriptActivity(old, value, author, role) {
   const after = new Set(value.scenes.map((s) => s.id));
   const changes = value.scenes.filter(
     (s, i) =>
-      old?.scenes[i]?.id !== s.id ||
+      (!value.episodes && old?.scenes[i]?.id !== s.id) ||
       JSON.stringify(before.get(s.id)) !== JSON.stringify(s),
   );
   for (const s of before.values()) if (!after.has(s.id)) changes.push(s);
-  const changed = changes.length > 0;
-  if (!changed && value.reason) changes.push(value.scenes[0]);
+  const metadata = (list) =>
+    list?.map(({ id, title, number, complete }) => ({
+      id,
+      title,
+      number,
+      complete,
+    }));
+  const changed =
+    changes.length > 0 ||
+    JSON.stringify(metadata(old?.episodes)) !==
+      JSON.stringify(metadata(value.episodes));
+  if (!changes.length && (changed || value.reason) && value.scenes.length)
+    changes.push(
+      value.scenes.find((s) => s.id === value.activeSceneId) || value.scenes[0],
+    );
   const history = [...(old?.history || [])];
   const updatedAt = new Date().toISOString();
   for (const scene of changes.slice(-60)) {
@@ -308,7 +405,7 @@ function scriptActivity(old, value, author, role) {
     });
   }
   value.history = history.slice(0, 60);
-  value.updatedAt = changes.length ? updatedAt : old?.updatedAt;
+  value.updatedAt = changed || value.reason ? updatedAt : old?.updatedAt;
   return changed;
 }
 function profile({ _id, name, email, data, version, created }) {
@@ -411,6 +508,17 @@ export async function makeApp(db, config = settings(process.env)) {
   api.post("/auth/register", async (req, res) => {
     const { name, email, password, data } = registration.parse(req.body);
     for (const key of Object.keys(data)) data[key] = validate(key, data[key]);
+    for (const [key, value] of Object.entries(data))
+      if (
+        key.startsWith("script:") &&
+        !prepareSeries(
+          value,
+          null,
+          data.projects?.find((p) => p.id === Number(key.slice(7))),
+          false,
+        )
+      )
+        return fail(res, 400, "Invalid episode data.");
     const salt = randomBytes(16).toString("hex");
     const user = {
       name,
@@ -559,10 +667,18 @@ export async function makeApp(db, config = settings(process.env)) {
               { ["data.scenes:" + id]: { $exists: true } },
             ],
           },
-          { projection: { "data.projects.id": 1, "data.projects.name": 1 } },
+          {
+            projection: {
+              "data.projects.id": 1,
+              "data.projects.name": 1,
+              "data.projects.type": 1,
+            },
+          },
         );
         if (!owner) return fail(res, 404, "Project unavailable.");
         const project = owner.data?.projects?.find((p) => p.id === id);
+        if (req.body.episodes && project?.type !== "Web Series")
+          return fail(res, 400, "Episode covers require a Web Series.");
         // Legacy scripts can predate the project library.
         if (project) req.body.cover.title = project.name;
       }
@@ -669,6 +785,20 @@ export async function makeApp(db, config = settings(process.env)) {
     const old = existing.data[key];
     const author = req.identity?.name || existing.name;
     const isScript = key.startsWith("script:");
+    if (
+      isScript &&
+      !prepareSeries(
+        value,
+        old,
+        existing.data.projects?.find((p) => p.id === Number(key.slice(7))),
+        !!req.access,
+      )
+    )
+      return fail(
+        res,
+        400,
+        "Check the episode numbers and scenes, then reload the series.",
+      );
     if (isScript && req.access) delete value.reason;
     const changed =
       isScript &&
@@ -693,6 +823,7 @@ export async function makeApp(db, config = settings(process.env)) {
           author,
           label,
           scenes: data.scenes,
+          ...(data.episodes && { episodes: data.episodes }),
           activeSceneId: data.activeSceneId,
         });
       };
@@ -759,6 +890,7 @@ export async function makeApp(db, config = settings(process.env)) {
       );
     res.json({
       version: version + 1,
+      ...(isScript && value.episodes && { series: value }),
       activity: isScript
         ? { history: value.history, updatedAt: value.updatedAt }
         : undefined,

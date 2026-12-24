@@ -350,7 +350,7 @@ export default function Production({ project, view, title, initial }) {
     pick(key);
     if (params.has("date")) setParams({ view: "schedule" }, { replace: true });
   };
-  const sceneId = selected || scenes[0].id;
+  const sceneId = selected || scenes[0]?.id || "";
   const sceneIds = new Set(scenes.map((s) => s.id));
   const missing = [
     ...new Set(

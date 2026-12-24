@@ -27,6 +27,8 @@ import { setProjectImage } from "./store";
 import CreateProjectModal from "./components/CreateProjectModal";
 import { Gallery, Activity, Feature } from "./pages/Dashboard";
 import Studio from "./pages/Studio";
+import Episodes from "./pages/Episodes";
+import { selectedEpisode } from "./store";
 import ScriptEditorV2 from "./pages/ScriptEditorV2";
 import ScenesManagement from "./pages/ScenesManagement";
 import { projects, findProject, create, script, read } from "./store";
@@ -83,7 +85,8 @@ function DeleteDialog({ project, close, done }) {
   );
 }
 function Workspace() {
-  const { pathname } = useLocation(),
+  const location = useLocation(),
+    { pathname } = location,
     navigate = useNavigate();
   const [panel, set] = useState(""),
     [query, search] = useState("");
@@ -91,7 +94,6 @@ function Workspace() {
   const [, refresh] = useState(0);
   const [format, setFormat] = useState("Short Film");
   const home = pathname === "/";
-  const editing = /^\/projects\/[^/]+\/script$/.test(pathname);
   const section = pathname.split("/").at(-1);
   const editor = useRef(null);
   const [favorites, fav] = useState(() =>
@@ -99,6 +101,10 @@ function Workspace() {
   );
   const items = projects(),
     current = findProject(pathname.split("/")[2]);
+  const series = current?.type === "Web Series";
+  const episode = series ? selectedEpisode(current, location) : undefined;
+  const editing =
+    /^\/projects\/[^/]+\/script$/.test(pathname) && (!series || episode);
   const close = () => {
     set("");
     search("");
@@ -175,7 +181,13 @@ function Workspace() {
         <Routes>
           <Route
             path="/projects/:id/script"
-            element={<ScriptEditorV2 ref={editor} key={pathname} />}
+            element={
+              <ScriptEditorV2
+                ref={editor}
+                episode={episode}
+                key={pathname + (episode?.id || "")}
+              />
+            }
           />
         </Routes>
       ) : home ? (
@@ -196,7 +208,15 @@ function Workspace() {
                   {current && sections[section] ? (
                     <div className="section-crumb">
                       <Link to={"/" + section}>← {title}</Link>
-                      <strong>{current.name}</strong>
+                      <strong>
+                        {current.name}
+                        {episode
+                          ? " · Episode " +
+                            episode.number +
+                            " · " +
+                            episode.title
+                          : ""}
+                      </strong>
                     </div>
                   ) : (
                     <strong>{title}</strong>
@@ -244,6 +264,10 @@ function Workspace() {
                     />
                   ))}
                   <Route
+                    path="/projects/:id/script"
+                    element={series ? <Episodes project={current} /> : null}
+                  />
+                  <Route
                     path="/projects/:id/updates"
                     element={
                       <Suspense fallback={<p role="status">Loading drafts…</p>}>
@@ -256,8 +280,34 @@ function Workspace() {
                     element={
                       current ? (
                         <>
-                          <Feature p={current} detail />
+                          {series ? (
+                            <Episodes project={current} />
+                          ) : (
+                            <Feature p={current} detail />
+                          )}
                           <div className="actions flex-wrap">
+                            {series && (
+                              <>
+                                <Link
+                                  className="glass"
+                                  to={"/projects/" + current.id + "/scenes"}
+                                >
+                                  Episode scenes
+                                </Link>
+                                <Link
+                                  className="glass"
+                                  to={"/projects/" + current.id + "/updates"}
+                                >
+                                  Script updates
+                                </Link>
+                                <Link
+                                  className="glass"
+                                  to={"/projects/" + current.id + "/prep"}
+                                >
+                                  Pre-production
+                                </Link>
+                              </>
+                            )}
                             <Link
                               className="gold"
                               to={
@@ -312,7 +362,16 @@ function Workspace() {
                   />
                   <Route
                     path="/projects/:id/scenes"
-                    element={<ScenesManagement key={pathname} />}
+                    element={
+                      series && !episode ? (
+                        <Episodes project={current} planning />
+                      ) : (
+                        <ScenesManagement
+                          key={pathname + (episode?.id || "")}
+                          episode={episode}
+                        />
+                      )
+                    }
                   />
                   <Route
                     path="/projects/:id/prep"
@@ -352,7 +411,11 @@ function Workspace() {
             onClose={close}
             onCreate={async (p) => {
               await create(p);
-              navigate("/projects/" + p.id + (choosing ? "/" + section : ""));
+              navigate(
+                "/projects/" +
+                  p.id +
+                  (choosing && p.type !== "Web Series" ? "/" + section : ""),
+              );
             }}
           />
         </div>

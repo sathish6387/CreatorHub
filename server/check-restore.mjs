@@ -37,7 +37,10 @@ export async function checkRestore(db) {
           _id: { $in: batch },
           owner: user._id,
           projectId: Number(projectId),
-          "scenes.0": { $exists: true },
+          $or: [
+            { "scenes.0": { $exists: true } },
+            { episodes: { $size: 0 }, scenes: { $size: 0 } },
+          ],
         });
         report.invalidDrafts += batch.length - valid;
       }

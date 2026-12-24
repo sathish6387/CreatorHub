@@ -1,4 +1,11 @@
-import { loadScenes, renumber, moveScene, cast, newScene } from "../store";
+import {
+  episodeScenes,
+  episodesOf,
+  renumber,
+  moveScene,
+  cast,
+  newScene,
+} from "../store";
 import { paginate } from "./pagination";
 import ScriptExport from "./ScriptExport";
 import { createPortal } from "react-dom";
@@ -57,16 +64,17 @@ const wordsIn = (scenes) =>
     return total + (text ? text.split(/\s+/).length : 0);
   }, 0);
 
-function ScriptEditorV2({ ref, shared = false }) {
+function ScriptEditorV2({ ref, shared = false, episode }) {
   const navigate = useNavigate();
   const { id } = useParams();
   const { state } = useLocation();
   const [project] = useState(
     () => findProject(id) || state?.project || { id, name: "Project Script" },
   );
-  const [scenes, setScenes] = useState(() => loadScenes(project));
+  const [scenes, setScenes] = useState(() => episodeScenes(project, episode));
   const [activeSceneId, setActiveSceneId] = useState(() => {
-    const selected = state?.sceneId || script(id).activeSceneId;
+    const selected =
+      state?.sceneId || episode?.activeSceneId || script(id).activeSceneId;
     return scenes.find((s) => s.id === selected)?.id || scenes[0].id;
   });
   const [saveState, setSaveState] = useState("saved");
@@ -86,7 +94,7 @@ function ScriptEditorV2({ ref, shared = false }) {
       setSaveState("saving");
       const task = pending.current.then(async () => {
         try {
-          await record(id, nextScenes, nextId);
+          await record(id, nextScenes, nextId, undefined, episode);
           if (snapshot !== revision.current) return false;
           setDirty(false);
           setSaveState("saved");
@@ -101,7 +109,7 @@ function ScriptEditorV2({ ref, shared = false }) {
       pending.current = task;
       return task;
     },
-    [id, scenes, activeSceneId],
+    [id, scenes, activeSceneId, episode],
   );
   useImperativeHandle(ref, () => ({ flush: () => (dirty ? save() : true) }), [
     dirty,
@@ -261,7 +269,7 @@ function ScriptEditorV2({ ref, shared = false }) {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   });
-  const leave = () => navigate(`/projects/${id}`);
+  const leave = () => navigate(`/projects/${id}` + (episode ? "/script" : ""));
   const saveLabel =
     saveState === "saving"
       ? "Saving"
@@ -286,12 +294,31 @@ function ScriptEditorV2({ ref, shared = false }) {
           </button>
           <div className="min-w-0">
             <h1 className="font-semibold truncate">{project.name}</h1>
-            <button
-              className="text-xs text-amber-200"
-              onClick={() => navigate(shared ? "/" : "/script")}
-            >
-              {shared ? "Project feedback" : "Switch project"}
-            </button>
+            {episode ? (
+              <select
+                aria-label="Switch episode"
+                className="episode-switch"
+                value={episode.id}
+                onChange={(e) =>
+                  navigate(
+                    "/projects/" + id + "/script?episode=" + e.target.value,
+                  )
+                }
+              >
+                {episodesOf(project).map((e) => (
+                  <option key={e.id} value={e.id}>
+                    Episode {e.number} · {e.title}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <button
+                className="text-xs text-amber-200"
+                onClick={() => navigate(shared ? "/" : "/script")}
+              >
+                {shared ? "Project feedback" : "Switch project"}
+              </button>
+            )}
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -554,6 +581,7 @@ function ScriptEditorV2({ ref, shared = false }) {
           open={exporting}
           close={() => setExporting(false)}
           project={project}
+          episodes={episode ? [{ ...episode, start: 0 }] : undefined}
           pages={pages}
         />,
         document.body,

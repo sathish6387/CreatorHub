@@ -1,6 +1,8 @@
 import { useEffect, useState, lazy, Suspense } from "react";
 import { Link, Route, Routes, useLocation } from "react-router-dom";
 import ScriptEditorV2 from "./ScriptEditorV2";
+import Episodes from "./Episodes";
+import { selectedEpisode } from "../store";
 import {
   FiArrowLeft,
   FiArrowUpRight,
@@ -348,16 +350,21 @@ function Shared() {
   const { role, projectId, owner } = access();
   const project = findProject(projectId);
   const base = "/projects/" + projectId;
-  const { pathname } = useLocation();
+  const location = useLocation(),
+    { pathname } = location;
+  const series = project.type === "Web Series";
+  const episode = series ? selectedEpisode(project, location) : undefined;
   const planner = ["ad", "editor"].includes(role);
   const canWrite = role === "ad";
-  if (canWrite && pathname === base + "/script")
+  if (canWrite && pathname === base + "/script" && (!series || episode))
     return (
       <div className="workspace writing">
         <Routes>
           <Route
             path="/projects/:id/script"
-            element={<ScriptEditorV2 shared />}
+            element={
+              <ScriptEditorV2 shared episode={episode} key={episode?.id} />
+            }
           />
         </Routes>
       </div>
@@ -367,7 +374,7 @@ function Shared() {
         ["Script & feedback", ""],
         ...(canWrite
           ? [
-              ["Edit script", "/script"],
+              [series ? "Episodes" : "Edit script", "/script"],
               ["Script updates", "/updates"],
             ]
           : []),
@@ -427,7 +434,9 @@ function Shared() {
       </header>
       <main className="shell">
         <div className="content">
-          {canWrite && pathname === base + "/updates" ? (
+          {canWrite && series && pathname === base + "/script" ? (
+            <Episodes project={project} shared />
+          ) : canWrite && pathname === base + "/updates" ? (
             <Suspense fallback={<p>Loading drafts…</p>}>
               <Revisions project={project} shared />
             </Suspense>

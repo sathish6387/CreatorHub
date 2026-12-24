@@ -94,7 +94,13 @@ function Preview({ pdf, number, onError }) {
   return <canvas ref={canvas} aria-label={"PDF preview page " + number} />;
 }
 
-export default function ScriptExport({ open, close, project, pages }) {
+export default function ScriptExport({
+  open,
+  close,
+  project,
+  pages,
+  episodes,
+}) {
   const key = "pdf:" + project.id;
   const saved = getData(key, null);
   const mark = saved?.watermark;
@@ -115,6 +121,12 @@ export default function ScriptExport({ open, close, project, pages }) {
       },
   );
   const cover = { ...details, title: project.name };
+  const label =
+    episodes?.length === 1
+      ? "Episode " + episodes[0].number + " · " + episodes[0].title
+      : episodes
+        ? episodes.length + " episodes"
+        : "";
   const [enabled, toggle] = useState(mark?.enabled ?? false),
     [type, setType] = useState(mark?.type ?? "text"),
     [text, setText] = useState(mark?.text ?? "Confidential");
@@ -128,6 +140,19 @@ export default function ScriptExport({ open, close, project, pages }) {
     [error, setError] = useState(""),
     [preview, setPreview] = useState(null),
     [number, setNumber] = useState(1);
+  const chapter = episodes
+    ?.map((e, i) => ({ ...e, cover: e.start + i + 1 }))
+    .findLast((e) => e.cover <= number);
+  const pageLabel = chapter
+    ? "Ep. " +
+      chapter.number +
+      " · " +
+      (number === chapter.cover
+        ? "Cover"
+        : "Script " + (number - chapter.cover))
+    : number === 1
+      ? "Cover"
+      : "Script " + (number - 1);
   useEffect(() => {
     if (!open) return;
     const dialog = modal.current;
@@ -198,7 +223,7 @@ export default function ScriptExport({ open, close, project, pages }) {
         : undefined;
       const [blob, reader, worker] = await Promise.all([
         generatePdf(
-          { projectId: Number(project.id), cover, pages, watermark },
+          { projectId: Number(project.id), cover, pages, watermark, episodes },
           controller.signal,
         ),
         import("pdfjs-dist"),
@@ -234,12 +259,13 @@ export default function ScriptExport({ open, close, project, pages }) {
             {preview ? "PDF preview" : "Export screenplay"}
           </h2>
           <p>
-            {preview
-              ? cover.title
-              : "US Letter · Cover + " +
-                pages.length +
-                " script page" +
-                (pages.length === 1 ? "" : "s")}
+            {label ||
+              (preview
+                ? cover.title
+                : "US Letter · Cover + " +
+                  pages.length +
+                  " script page" +
+                  (pages.length === 1 ? "" : "s"))}
           </p>
         </div>
         <button aria-label="Close export" onClick={dismiss}>
@@ -257,8 +283,7 @@ export default function ScriptExport({ open, close, project, pages }) {
               <FiChevronLeft />
             </button>
             <span aria-live="polite">
-              {number === 1 ? "Cover" : "Script " + (number - 1)} · {number} /{" "}
-              {preview.pdf.numPages}
+              {pageLabel} · {number} / {preview.pdf.numPages}
             </span>
             <button
               aria-label="Next page"
@@ -420,7 +445,10 @@ export default function ScriptExport({ open, close, project, pages }) {
               className="primary"
               disabled={!!error}
               onClick={() => {
-                savePdf(preview.blob, cover.title.trim());
+                savePdf(
+                  preview.blob,
+                  cover.title.trim() + (label ? " - " + label : ""),
+                );
                 dismiss();
               }}
             >

@@ -60,6 +60,212 @@ const film = (id, name) => ({
   created: new Date().toISOString(),
 });
 
+test("series isolate episode writes, preserve legacy scripts and reject episode metadata on films", async (t) => {
+  const { request, db } = await setup(t);
+  const scene = {
+    id: "one",
+    heading: "Old heading",
+    title: "Scene 1",
+    blocks: [],
+  };
+  const legacy = { scenes: [scene], activeSceneId: "one", unified: true };
+  const login = await request("auth/register", {
+    name: "Series",
+    email: "series@example.com",
+    password: randomUUID(),
+    data: {
+      projects: [
+        { ...film(41, "Platform"), type: "Web Series" },
+        film(42, "Film"),
+        { ...film(43, "Feature"), type: "Feature Film" },
+      ],
+      "script:41": legacy,
+    },
+  });
+  const cookie = login.headers.get("set-cookie").split(";")[0],
+    account = (await login.json()).user.id;
+  const put = (id, value, version = 0) =>
+    request(
+      "workspace/script:" + id,
+      { version, account, value },
+      cookie,
+      "PUT",
+    );
+  const second = randomUUID();
+  const full = {
+    ...legacy,
+    episodes: [
+      { id: "original", number: 1, title: "Pilot", activeSceneId: "one" },
+      { id: second, number: 2, title: "Return", activeSceneId: "two" },
+    ],
+    scenes: [
+      { ...scene, episodeId: "original" },
+      { ...scene, id: "two", episodeId: second, heading: "Second" },
+    ],
+  };
+  for (const id of [42, 43]) assert.equal((await put(id, full)).status, 400);
+  assert.equal(
+    (
+      await put(41, {
+        ...full,
+        episodes: full.episodes.map((e) => ({ ...e, number: 1 })),
+      })
+    ).status,
+    400,
+  );
+  assert.equal((await put(41, full)).status, 200);
+  const edit = {
+    episodeId: second,
+    activeSceneId: "two",
+    scenes: [{ ...scene, id: "two", heading: "New heading" }],
+  };
+  assert.equal((await put(41, edit, 0)).status, 409);
+  assert.equal((await put(41, edit, 1)).status, 200);
+  assert.equal((await put(41, legacy, 2)).status, 400);
+  const data = (await (await request("workspace", undefined, cookie)).json())
+    .data["script:41"];
+  assert.deepEqual(
+    data.scenes.map((s) => s.heading),
+    ["Old heading", "New heading"],
+  );
+  const revisions = await (
+    await request("projects/41/drafts", undefined, cookie)
+  ).json();
+  assert.equal(revisions[0].episodes.length, 2);
+  assert.equal(revisions.at(-1).episodes, undefined);
+  assert.equal(
+    (await put(41, { episodes: [], scenes: [], activeSceneId: "empty" }, 2))
+      .status,
+    200,
+  );
+  assert.equal((await checkRestore(db)).invalidDrafts, 0);
+});
+
+test(
+  "Web Series folder, switching with pending edits, duplication and PDF bundles",
+  {
+    skip:
+      !process.env.BROWSER_TEST &&
+      process.env.npm_lifecycle_event !== "test:all",
+  },
+  async (t) => {
+    const { url } = await setup(t);
+    const { chromium } = await import("playwright-core");
+    const browser = await chromium.launch({
+      channel:
+        process.env.PDF_BROWSER === "chromium"
+          ? undefined
+          : process.env.PDF_BROWSER || "msedge",
+    });
+    t.after(() => browser.close());
+    const page = await browser.newPage({
+      viewport: { width: 1220, height: 850 },
+    });
+    page.setDefaultTimeout(6500);
+    page.on("pageerror", (e) => console.error(e.message));
+    await page.request.post(url + "/api/auth/register", {
+      headers: { "X-CreatorHub": "1" },
+      data: {
+        name: "Showrunner",
+        email: "show@example.com",
+        password: randomUUID(),
+      },
+    });
+    await page.goto(url);
+    const click = (name) =>
+      page.getByRole("button", { name, exact: true }).click();
+    await click("Web Series");
+    await page.fill("[name=name]", "Last Train");
+    await page.locator("form button[type=submit]").click();
+    await page.getByText("Add your first episode to start writing.").waitFor();
+    const add = async (title) => {
+      await click("Add Episode");
+      await page.getByLabel("Episode title").fill(title);
+      await click("Create episode");
+      await page.getByRole("heading", { name: title, exact: true }).waitFor();
+    };
+    await add("Pilot");
+    await add("Nightfall");
+    const shots = page.locator(".episodes article");
+    const open = (title) =>
+      shots.filter({ hasText: title }).getByText("Open script").click();
+    await open("Pilot");
+    const action = page.getByLabel("action", { exact: true });
+    if (process.env.SERIES_PREVIEW)
+      await page.screenshot({ path: "../tmp/series-editor.png" });
+    await action.fill("A train arrives.");
+    const selector = page.getByLabel("Switch episode");
+    await selector.selectOption({ index: 1 });
+    await page.waitForFunction(
+      () => document.querySelector('[aria-label="action"]')?.value === "",
+    );
+    await action.fill("The platform is empty.");
+    await page.getByText("Saved", { exact: true }).waitFor();
+    await page.reload();
+    assert.equal(await action.inputValue(), "The platform is empty.");
+    await click("Add scene");
+    await page.getByLabel("Scene heading").fill("EXT. STATION - DAWN");
+    await page.getByText("Saved", { exact: true }).waitFor();
+    await click("Back to project");
+    await open("Pilot");
+    assert.equal(await action.inputValue(), "A train arrives.");
+    assert.equal(
+      await page.locator(".outline-list [draggable=true]").count(),
+      1,
+    );
+    await click("Back to project");
+    await click("Duplicate episode 1");
+    await page.getByText("Pilot (copy)", { exact: true }).waitFor();
+    await click("Rename episode 3");
+    await page.getByLabel("Episode title").fill("Finale");
+    await page.getByLabel("Episode number").fill("7");
+    await click("Save changes");
+    await click("Move up episode 7");
+    await shots.first().getByText("Finale").waitFor();
+    await click("Complete episode 7");
+    await page.getByText("1 of 3 episodes complete").waitFor();
+    page.once("dialog", (d) => d.accept());
+    await click("Delete episode 2");
+    await page.getByText("1 of 2 episodes complete").waitFor();
+    await page.reload();
+    await shots.first().getByText("Finale").waitFor();
+    if (process.env.SERIES_PREVIEW)
+      await page.screenshot({ path: "../tmp/series-wide.png" });
+    await page.setViewportSize({ width: 360, height: 800 });
+    assert.ok(
+      await page
+        .locator(".episodes")
+        .evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+    );
+    if (process.env.SERIES_PREVIEW)
+      await page.screenshot({ path: "../tmp/episodes.png", fullPage: true });
+    await page.setViewportSize({ width: 1220, height: 850 });
+    for (const [button, count] of [
+      ["All episodes PDF", 4],
+      ["Download PDF for episode 7", 2],
+    ]) {
+      await click(button);
+      const dialog = page.locator("dialog.script-export");
+      if (count === 4) {
+        await dialog.getByRole("switch").check();
+        await dialog.getByLabel("Watermark text").fill("Review copy");
+      } else
+        assert.equal(
+          await dialog.getByLabel("Watermark text").inputValue(),
+          "Review copy",
+        );
+      await click("Preview PDF");
+      await dialog.locator("canvas").waitFor({ timeout: 20000 });
+      const pending = page.waitForEvent("download");
+      await dialog.getByRole("button", { name: "Download PDF" }).click();
+      const file = await pending;
+      checkPdf(await readFile(await file.path()), count);
+      if (process.env.SERIES_PREVIEW)
+        await file.saveAs("../tmp/series-" + count + ".pdf");
+    }
+  },
+);
+
 test("storyboard generation checks saved shots, limits requests and sends only relevant fields", async (t) => {
   const { request, app } = await setup(t);
   const path = "projects/42/storyboard";

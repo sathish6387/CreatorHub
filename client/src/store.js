@@ -163,6 +163,15 @@ export function newScene() {
 }
 export function loadScenes(project) {
   const data = script(project.id);
+  if (project.type === "Web Series") {
+    if (data.episodes) return data.scenes;
+    if (
+      !data.scenes &&
+      !read("scenes:" + project.id, []).length &&
+      project.id !== 4
+    )
+      return [];
+  }
   const base =
     data.scenes || (project.id <= 2 ? starterScenes : initialScenes(project));
   if (data.unified) return renumber(base);
@@ -210,8 +219,68 @@ export function cast(scene) {
     ),
   ];
 }
-export function record(id, scenes, activeSceneId, reason) {
-  return write(scriptKey(id), { unified: true, reason, scenes, activeSceneId });
+export function episodesOf(project) {
+  if (project?.type !== "Web Series") return [];
+  const data = script(project.id);
+  if (data.episodes) return data.episodes;
+  const rows = loadScenes(project);
+  return rows.length
+    ? [
+        {
+          id: "original",
+          title: "Original script",
+          number: 1,
+          activeSceneId: data.activeSceneId || rows[0].id,
+        },
+      ]
+    : [];
+}
+export function episodeScenes(project, episode) {
+  const rows = loadScenes(project);
+  return episode
+    ? renumber(rows.filter((s) => (s.episodeId || "original") === episode.id))
+    : rows;
+}
+export function selectedEpisode(project, location) {
+  const list = episodesOf(project);
+  if (!list.length) return;
+  const requested = new URLSearchParams(location.search).get("episode");
+  if (requested) return list.find((e) => e.id === requested);
+  const scene =
+    location.state?.sceneId &&
+    loadScenes(project).find((s) => s.id === location.state.sceneId);
+  return scene
+    ? list.find((e) => e.id === (scene.episodeId || "original"))
+    : undefined;
+}
+export function saveSeries(id, episodes, scenes, reason, activeSceneId) {
+  return write(scriptKey(id), {
+    unified: true,
+    episodes,
+    scenes,
+    reason,
+    activeSceneId: activeSceneId || scenes[0]?.id || "empty",
+  });
+}
+export function record(id, scenes, activeSceneId, reason, episode) {
+  const data = script(id);
+  if (episode && !data.episodes)
+    return saveSeries(
+      id,
+      [{ ...episode, activeSceneId }],
+      scenes.map((s) => ({ ...s, episodeId: episode.id })),
+      reason,
+      activeSceneId,
+    );
+  if (!episode && data.episodes)
+    return saveSeries(id, data.episodes, scenes, reason, activeSceneId);
+  return write(scriptKey(id), {
+    unified: true,
+    reason,
+    scenes,
+    activeSceneId,
+    episodeId: episode?.id,
+  });
 }
 export function updates(items) {
   return items

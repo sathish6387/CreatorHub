@@ -17,6 +17,16 @@ Open [CreatorHub](http://127.0.0.1:4000). For frontend development keep Express 
 
 Create an account with a name, email and a password of 8–256 characters. If you have earlier browser drafts, register on the same browser, host and port used to write them. Select the import checkbox to copy them into your account. The browser copies remain on the device, even after sign-out.
 
+## Web Series
+
+Select **Web Series** when creating a project to open an empty episode folder. Owners can add numbered episodes, rename or renumber them, duplicate scripts, change the order with the arrows and delete episodes. Reordering preserves the assigned numbers. Each row shows word and scene counts. Use the circle to mark an episode complete or reopen it.
+
+Open an episode to write, then use the episode selector to switch. The editor saves pending changes before switching. Each episode has separate scenes and remembers its active scene. An existing Web Series screenplay appears as **Episode 1 · Original script** and keeps its scene IDs when first saved. Other project types retain a single script.
+
+Use the download icon for one episode or **All episodes PDF** for the whole series in folder order. Every episode has a separate cover and restarts page numbering. Cover settings and watermarks are shared across the project.
+
+ADs can edit existing episodes. Team access, pre-production, budget and draft history belong to the series. Restoring a draft restores the entire series, including episode order and scene plans. Existing workspace size limits and the 500-script-page PDF limit apply to the combined series.
+
 ## Writing and planning
 
 Select a project in Script Editor. Enter a heading and write in the first action block. Enter after a character or parenthetical creates dialogue. Shift+Enter keeps the line in the current block. Tab accepts the first matching character name. Use Ctrl or Cmd with S to save, Z to undo, Shift+Z to redo and 1–5 to add action, character, dialogue, parenthetical or transition. Escape exits focus mode.

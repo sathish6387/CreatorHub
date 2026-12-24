@@ -10,7 +10,7 @@ import {
 import {
   findProject,
   script,
-  loadScenes,
+  episodeScenes,
   locationOf,
   cast,
   moveScene,
@@ -28,9 +28,11 @@ function headingFromDetails(scene) {
     .join(" - ")
     .toUpperCase();
 }
-export default function ScenesManagement() {
+export default function ScenesManagement({ episode }) {
   const { id } = useParams();
-  const [scenes, setScenes] = useState(() => loadScenes(findProject(id)));
+  const [scenes, setScenes] = useState(() =>
+    episodeScenes(findProject(id), episode),
+  );
   const [editing, edit] = useState(null),
     [busy, wait] = useState(false),
     [upload, setUpload] = useState(false);
@@ -60,11 +62,13 @@ export default function ScenesManagement() {
     wait(true);
     try {
       const next = renumber(list);
-      const active = script(id).activeSceneId;
+      const active = episode?.activeSceneId || script(id).activeSceneId;
       await record(
         id,
         next,
         next.some((s) => s.id === active) ? active : next[0].id,
+        undefined,
+        episode,
       );
       setScenes(next);
       edit(null);

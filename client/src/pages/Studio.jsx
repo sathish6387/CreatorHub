@@ -226,7 +226,9 @@ export default function Studio({ items, start, favorites, toggle, askDelete }) {
                 <>
                   <Link className="ink" to={path + "/script"}>
                     <FiEdit3 />
-                    Resume writing
+                    {project.type === "Web Series"
+                      ? "Open episodes"
+                      : "Resume writing"}
                   </Link>
                   <Link className="more" to={path}>
                     View project
