@@ -280,6 +280,23 @@ test("activity groups adjacent saves without losing the before draft or crossing
   assert.equal(grouped.length, 2);
   assert.equal(grouped[0].draftId, "d");
   assert.equal(grouped[0].previousId, "a");
+  assert.deepEqual(
+    grouped.map((s) => s.draftIds),
+    [["d", "c", "b"], ["a"]],
+  );
+  const legacy = {
+    _id: "legacy",
+    author: "Unknown",
+    label: "Earlier screenplay",
+    at: null,
+  };
+  const sessions = groupActivities(
+    revisionEvents([...rows, legacy], [], { id: 42 }, undefined, true),
+  );
+  assert.deepEqual(
+    sessions.flatMap((s) => s.draftIds),
+    ["d", "c", "b", "a", "legacy"],
+  );
   assert.equal(rows.length, 4);
   for (const edit of [
     { member: "different" },

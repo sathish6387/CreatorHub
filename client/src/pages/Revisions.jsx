@@ -4,11 +4,13 @@ import { request, write } from "../api";
 import { record, renumber, episodesOf, scriptKey } from "../store";
 import { Activity } from "./Activity.jsx";
 import Compare from "./Compare";
-import { revisionEvents } from "./activity";
+import { groupActivities, revisionEvents } from "./activity";
+import { FiChevronDown } from "react-icons/fi";
+import "./sessions.css";
 export default function Revisions({ project, shared = false }) {
   const [params, setParams] = useSearchParams();
   if (project.type !== "Web Series")
-    return <DraftHistory project={project} shared={shared} />;
+    return <DraftHistory key={project.id} project={project} shared={shared} />;
   const list = episodesOf(project);
   const path = "/projects/" + project.id + "/script";
   if (!list.length)
@@ -51,7 +53,7 @@ export default function Revisions({ project, shared = false }) {
       </div>
       {episode ? (
         <DraftHistory
-          key={episode.id}
+          key={project.id + ":" + episode.id}
           project={project}
           shared={shared}
           episode={episode}
@@ -62,11 +64,34 @@ export default function Revisions({ project, shared = false }) {
     </>
   );
 }
+const dates = new Intl.DateTimeFormat(undefined, {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
+const times = new Intl.DateTimeFormat(undefined, {
+  hour: "numeric",
+  minute: "2-digit",
+});
+const precise = new Intl.DateTimeFormat(undefined, {
+  hour: "numeric",
+  minute: "2-digit",
+  second: "2-digit",
+});
+function sessionTime({ startedAt, updatedAt }) {
+  if (!updatedAt) return "Before versioning";
+  const start = new Date(startedAt),
+    end = new Date(updatedAt);
+  return dates.format(end) + " · " + times.formatRange(start, end);
+}
+
 function DraftHistory({ project, shared, episode }) {
   const path = "projects/" + project.id + "/drafts";
   const scope = episode ? "episode=" + episode.id : "";
   const [entries, setEntries] = useState([]),
     [history, setHistory] = useState([]),
+    [sessions, setSessions] = useState([]),
+    [expanded, setExpanded] = useState([]),
     [pair, setPair] = useState([]),
     [drafts, setDrafts] = useState(null);
   const [error, setError] = useState(""),
@@ -77,22 +102,34 @@ function DraftHistory({ project, shared, episode }) {
     request(path + "?activity=1" + (scope ? "&" + scope : ""))
       .then(({ entries: rows, history }) => {
         if (active) {
+          const events = revisionEvents(
+            rows,
+            history,
+            project,
+            episode?.id,
+            true,
+          );
+          const groups = groupActivities(events);
+          setSessions(groups);
           setHistory(
             rows.length
-              ? revisionEvents(rows, history, project, episode?.id)
+              ? events.filter((e) => e.title !== "Earlier screenplay" || e.role)
               : history.map((event) => ({ ...event, p: project })),
           );
           setEntries(rows);
-          const target = new URLSearchParams(window.location.search).get(
-            "draft",
+          // A notification explicitly requests a particular draft and its comparison.
+          const target =
+            !refresh &&
+            new URLSearchParams(window.location.search).get("draft");
+          const index = rows.findIndex((d) => d._id === target);
+          const selected =
+            index < 0 ? [] : [rows[index + 1]?._id || target, target];
+          setExpanded(
+            groups
+              .filter((g) => g.draftIds.some((id) => selected.includes(id)))
+              .map((g) => g.draftId),
           );
-          const index = refresh
-            ? 0
-            : Math.max(
-                0,
-                rows.findIndex((d) => d._id === target),
-              );
-          setPair([rows[index + 1]?._id || rows[index]?._id, rows[index]?._id]);
+          setPair(selected);
         }
       })
       .catch((e) => {
@@ -105,9 +142,16 @@ function DraftHistory({ project, shared, episode }) {
   useEffect(() => {
     if (!pair[0]) return;
     let active = true;
-    Promise.all(
-      pair.map((id) => request(path + "/" + id + (scope ? "?" + scope : ""))),
-    )
+    const controller = new AbortController();
+    const fetchDraft = (id) =>
+      request(
+        path + "/" + id + (scope ? "?" + scope : ""),
+        "GET",
+        undefined,
+        controller.signal,
+      );
+    const first = fetchDraft(pair[0]);
+    Promise.all([first, pair[0] === pair[1] ? first : fetchDraft(pair[1])])
       .then((data) => {
         if (active)
           setDrafts(
@@ -123,9 +167,36 @@ function DraftHistory({ project, shared, episode }) {
       });
     return () => {
       active = false;
+      controller.abort();
     };
   }, [path, pair, scope, entries]);
-  const ready = drafts && pair.every((id, i) => drafts[i]._id === id);
+  const byId = new Map(entries.map((row) => [row._id, row]));
+  function toggle(session) {
+    const id = session.draftId;
+    const closing = expanded.includes(id);
+    const next = closing
+      ? expanded.filter((key) => key !== id)
+      : [...expanded, id];
+    const visible = sessions
+      .filter((s) => next.includes(s.draftId))
+      .flatMap((s) => s.draftIds);
+    setExpanded(next);
+    setError("");
+    if (!visible.length) {
+      setPair([]);
+      setDrafts(null);
+      return;
+    }
+    if (
+      !pair.length ||
+      pair.some((key) => !visible.includes(key)) ||
+      pair[0] === pair[1]
+    ) {
+      setPair([visible[1] || visible[0], visible[0]]);
+    }
+  }
+  const ready =
+    pair.length === 2 && drafts && pair.every((id, i) => drafts[i]._id === id);
   async function restore() {
     const target = drafts[0];
     if (
@@ -180,36 +251,83 @@ function DraftHistory({ project, shared, episode }) {
         {error && <p role="alert">{error}</p>}
         {entries.length ? (
           <>
-            <div className="plan-bar">
-              {["Earlier draft", "Compare with"].map((label, i) => (
-                <label key={label}>
-                  {label}
-                  <select
-                    disabled={busy}
-                    value={pair[i]}
-                    onChange={(e) => {
-                      setError("");
-                      setPair(
-                        pair.map((id, n) => (i === n ? e.target.value : id)),
-                      );
-                    }}
-                  >
-                    {entries.map((d) => (
-                      <option value={d._id} key={d._id}>
-                        Draft {d.number} · {d.author} ·{" "}
-                        {d.at
-                          ? new Date(d.at).toLocaleString()
-                          : "Before versioning"}{" "}
-                        · {d.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ))}
+            <div className="draft-sessions">
+              {sessions.map((session) => {
+                const open = expanded.includes(session.draftId);
+                const count = session.draftIds.length;
+                return (
+                  <div key={session.draftId} className="draft-session">
+                    <button
+                      className="session-toggle"
+                      disabled={busy}
+                      aria-expanded={open}
+                      onClick={() => toggle(session)}
+                    >
+                      <span>
+                        <strong>
+                          {session.author || "Unknown"}
+                          {session.kinds.includes("restored")
+                            ? " · Restored draft"
+                            : ""}
+                        </strong>
+                        <small>{sessionTime(session)}</small>
+                      </span>
+                      <span>
+                        {count} {count === 1 ? "save" : "saves"}
+                      </span>
+                      <FiChevronDown aria-hidden="true" />
+                    </button>
+                    {open && (
+                      <div className="session-saves">
+                        {session.draftIds.map((id) => {
+                          const d = byId.get(id);
+                          return (
+                            <div key={id} className="session-save">
+                              <div>
+                                <strong>Draft {d.number}</strong>{" "}
+                                {d.at && (
+                                  <time dateTime={d.at}>
+                                    {precise.format(new Date(d.at))}
+                                  </time>
+                                )}
+                                <small>{d.label}</small>
+                              </div>
+                              <div className="draft-actions">
+                                {["Read", "Compare"].map((label, i) => (
+                                  <button
+                                    key={label}
+                                    aria-label={label + " draft " + d.number}
+                                    aria-pressed={pair[i] === id}
+                                    disabled={busy}
+                                    onClick={() => {
+                                      setError("");
+                                      setPair(
+                                        pair.map((value, n) =>
+                                          i === n ? id : value,
+                                        ),
+                                      );
+                                    }}
+                                  >
+                                    {label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
+            {!!pair.length && !ready && !error && (
+              <p role="status">Loading drafts…</p>
+            )}
             {ready && (
               <>
                 <p>
+                  {pair[0] !== pair[1] && <>Draft {drafts[0].number} vs. </>}
                   Draft {drafts[1].number} · Saved by{" "}
                   <strong>{drafts[1].author}</strong>
                 </p>
@@ -237,10 +355,14 @@ function DraftHistory({ project, shared, episode }) {
                     Restore draft {drafts[0].number}
                   </button>
                 )}
-                {entries.length > 1 ? (
+                {pair[0] !== pair[1] ? (
                   <Compare a={drafts[0]} b={drafts[1]} />
                 ) : (
-                  <p>Save another change to compare drafts.</p>
+                  <p>
+                    {entries.length > 1
+                      ? "Choose Compare on another save to see changes."
+                      : "Save another change to compare drafts."}
+                  </p>
                 )}
               </>
             )}

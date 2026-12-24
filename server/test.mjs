@@ -429,6 +429,15 @@ test(
     await page
       .getByRole("link", { name: "Script updates for episode 1" })
       .click();
+    const latestSession = page.locator(".session-toggle").first();
+    await latestSession.waitFor();
+    assert.equal(await latestSession.getAttribute("aria-expanded"), "false");
+    assert.equal(await page.locator(".session-save").count(), 0);
+    await latestSession.click();
+    assert.equal(await page.locator(".session-save").count(), 2);
+    await latestSession.click();
+    assert.equal(await page.locator(".session-save").count(), 0);
+    await latestSession.click();
     await page
       .locator(".diff ins")
       .filter({ hasText: "A train arrives." })
@@ -449,11 +458,13 @@ test(
       .selectOption({ index: 1 });
     await feed.getByText("By Showrunner · Owner").waitFor();
     await page.getByLabel("Episode history").selectOption({ index: 0 });
+    await latestSession.click();
     await page
       .locator(".diff ins")
       .filter({ hasText: "Only the finale changes." })
       .waitFor();
     await page.getByLabel("Episode history").selectOption({ index: 1 });
+    await latestSession.click();
     await page
       .locator(".diff ins")
       .filter({ hasText: "A train arrives." })
@@ -1261,6 +1272,7 @@ test(
     await writer.getByLabel("Scene heading").waitFor();
     await writer.getByLabel("Back to project").click();
     await writer.getByRole("link", { name: "Script updates" }).click();
+    await writer.locator(".session-toggle").first().click();
     await writer
       .locator(".versions")
       .getByText(/Saved by director/)
@@ -2005,6 +2017,7 @@ test(
     await page.getByText("Saved", { exact: true }).waitFor();
     await field("Scene heading").fill("EXT. PLATFORM - DAY");
     await choose("Script updates", "First draft", 1);
+    await page.locator(".session-toggle").first().click();
     await page.locator(".diff ins").filter({ hasText: "PLATFORM" }).waitFor();
     await page.locator(".diff del").filter({ hasText: "STATION" }).waitFor();
     page.once("dialog", (d) => d.accept());

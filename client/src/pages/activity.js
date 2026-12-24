@@ -19,10 +19,17 @@ function inferKind(title) {
 
 // Entries are newest first. Keep the revision immediately before each edit
 // so expanded groups show the entire interval, including the first change.
-export function revisionEvents(rows, history, project, episodeId) {
+export function revisionEvents(
+  rows,
+  history,
+  project,
+  episodeId,
+  includeBaseline = false,
+) {
   const saved = new Map(history.map((h) => [h.draftId, h]));
   return rows.flatMap((row, index) => {
-    if (row.label === "Earlier screenplay" && !row.role) return [];
+    if (!includeBaseline && row.label === "Earlier screenplay" && !row.role)
+      return [];
     const info = row.activity || saved.get(row._id) || {};
     const restore = /^Restored/i.test(row.label);
     const title =
@@ -107,9 +114,11 @@ export function groupActivities(events) {
         kinds,
         startedAt: event.startedAt || event.updatedAt,
         scenes: new Set(event.sceneId ? [event.sceneId] : []),
+        draftIds: event.draftId ? [event.draftId] : [],
       });
       continue;
     }
+    if (event.draftId) prev.draftIds.push(event.draftId);
     prev.startedAt = event.startedAt || event.updatedAt;
     prev.previousId = event.previousId;
     prev.kinds = [...new Set([...prev.kinds, ...kinds])];
