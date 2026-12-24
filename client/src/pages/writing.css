@@ -117,6 +117,40 @@
   font-size: 12px;
   text-transform: capitalize;
 }
+.scene-title-field {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 816px;
+  margin: 0 auto 12px;
+  padding: 0 14px;
+  background: #1a1b1d;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--muted);
+  cursor: text;
+}
+.scene-title-field span {
+  color: var(--gold);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.scene-title-field input {
+  flex: 1;
+  min-width: 0;
+  padding: 11px 0;
+  font: inherit;
+  font-size: 16px;
+  color: #faf8f2;
+  background: transparent;
+  outline: none;
+  border: 0;
+}
+.scene-title-field:focus-within {
+  border-color: var(--gold);
+  color: var(--gold);
+}
 .writer .sheet {
   color-scheme: light;
   background: #fffdf7;
@@ -221,6 +255,7 @@
 .workspace:has(.zen) .hub-header,
 .writer.zen header,
 .writer.zen .outline-list,
+.writer.zen .scene-title-field,
 .writer.zen .elements {
   display: none;
 }

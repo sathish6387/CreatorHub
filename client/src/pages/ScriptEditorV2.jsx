@@ -32,6 +32,7 @@ import {
 import {
   FiArrowLeft,
   FiCheck,
+  FiEdit3,
   FiLoader,
   FiPlus,
   FiSave,
@@ -81,6 +82,7 @@ function ScriptEditorV2({ ref, shared = false, episode }) {
   const [dirty, setDirty] = useState(false);
   const timer = useRef(null);
   const textareaRefs = useRef({});
+  const headingRef = useRef(null);
   const activeScene =
     scenes.find((scene) => scene.id === activeSceneId) || scenes[0];
   const wordCount = useMemo(() => wordsIn(scenes), [scenes]);
@@ -206,7 +208,7 @@ function ScriptEditorV2({ ref, shared = false, episode }) {
         current.map((scene) =>
           scene.id === activeSceneId ? { ...scene, [field]: value } : scene,
         ),
-      "heading" + activeSceneId,
+      field + ":" + activeSceneId,
     );
   const updateBlock = (blockId, field, value) =>
     updateScenes(
@@ -421,7 +423,7 @@ function ScriptEditorV2({ ref, shared = false, episode }) {
               <button onClick={() => setActiveSceneId(s.id)}>
                 {s.title}
                 <small className="truncate">
-                  {s.sceneTitle || s.heading || "Untitled"}
+                  {s.sceneTitle?.trim() || s.heading || "Untitled"}
                 </small>
               </button>
               <button
@@ -457,11 +459,32 @@ function ScriptEditorV2({ ref, shared = false, episode }) {
               </button>
             ))}
           </div>
+          <label className="scene-title-field">
+            <span>Scene title</span>
+            <input
+              name="sceneTitle"
+              autoComplete="off"
+              value={activeScene.sceneTitle ?? ""}
+              onChange={(e) => updateScene("sceneTitle", e.target.value)}
+              onBlur={(e) => {
+                const title = e.target.value.trim();
+                if (title !== e.target.value) updateScene("sceneTitle", title);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  headingRef.current?.focus();
+                }
+              }}
+            />
+            <FiEdit3 aria-hidden="true" />
+          </label>
           <article className="sheet">
             <div className="slug">
               <b>{scenes.indexOf(activeScene) + 1}</b>
               <textarea
                 rows={1}
+                ref={headingRef}
                 aria-label="Scene heading"
                 value={activeScene.heading}
                 placeholder="INT. LOCATION - TIME"

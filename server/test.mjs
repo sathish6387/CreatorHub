@@ -346,6 +346,16 @@ test(
     const action = page.getByLabel("action", { exact: true });
     if (process.env.SERIES_PREVIEW)
       await page.screenshot({ path: "../tmp/series-editor.png" });
+    const titleInput = page.getByLabel("Scene title", { exact: true });
+    await titleInput.fill("Arrival");
+    await page.locator(".outline-list .chosen").getByText("Arrival").waitFor();
+    await titleInput.press("Enter");
+    assert.equal(
+      await page
+        .getByLabel("Scene heading")
+        .evaluate((el) => el === document.activeElement),
+      true,
+    );
     await action.fill("A train arrives.");
     const fonts = await action.evaluate(async (el) => {
       const family = getComputedStyle(el).fontFamily;
@@ -359,6 +369,7 @@ test(
     await page.waitForFunction(
       () => document.querySelector('[aria-label="action"]')?.value === "",
     );
+    assert.equal(await titleInput.inputValue(), "");
     await action.fill("The platform is empty.");
     await page.getByText("Saved", { exact: true }).waitFor();
     await page.reload();
@@ -368,6 +379,7 @@ test(
     await page.getByText("Saved", { exact: true }).waitFor();
     await click("Back to project");
     await open("Pilot");
+    assert.equal(await titleInput.inputValue(), "Arrival");
     assert.equal(await action.inputValue(), "A train arrives.");
     assert.equal(
       await page.locator(".outline-list [draggable=true]").count(),
@@ -1858,6 +1870,9 @@ test(
     await page.route("**/api/workspace/script:*", (route) => route.abort(), {
       times: 1,
     });
+    await page
+      .getByLabel("Scene title", { exact: true })
+      .fill("River crossing");
     await page.getByLabel("Scene heading").fill("EXT. RIVER - NIGHT");
     await page.getByText("Save failed", { exact: true }).waitFor();
     assert.equal(
@@ -1876,6 +1891,7 @@ test(
     await page.getByLabel("Back to project").click();
     await page.getByText("Manage scenes").click();
     await checkNav("Scenes");
+    await page.locator(".plans article").getByText("River crossing").waitFor();
     await page.getByText("Add Scene", { exact: true }).click();
     await page.fill("[name=notes]", "Track the train");
     await page.fill("[name=characters]", "Mira, Arun");
@@ -1949,6 +1965,7 @@ test(
       "EXT. STATION - DAY",
     );
     const field = (name) => page.getByLabel(name, { exact: true });
+    assert.equal(await field("Scene title").inputValue(), "Missed departure");
     await field("action").fill("A train disappears into the fog.");
     await field("Undo").click();
     assert.equal(await field("action").inputValue(), "");
