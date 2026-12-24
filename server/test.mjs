@@ -251,6 +251,36 @@ test("sharing isolates projects, protects contacts and enforces role changes and
   assert.equal((await shared("projects/12/storyboard", {})).status, 403);
   assert.equal((await shared(team, invite)).status, 403);
   assert.equal((await shared("projects/11", save, "DELETE")).status, 403);
+  const peer = await register("Peer");
+  async function inviteAD(person, project = 11, accept = true) {
+    assert.equal(
+      (
+        await owner.send("projects/" + project + "/team", {
+          email: person.email,
+          role: "ad",
+        })
+      ).status,
+      200,
+    );
+    const id = (await (await person.send("team")).json()).find(
+      (g) => g.projectId === project,
+    ).id;
+    if (accept)
+      assert.equal(
+        (await person.send("team/" + id, { action: "accept" }, "PATCH")).status,
+        200,
+      );
+    return id;
+  }
+  const otherGrant = await inviteAD(other);
+  await inviteAD(other, 12);
+  await inviteAD(peer);
+  const pending = await register("Pending");
+  const pendingGrant = await inviteAD(pending, 11, false);
+  const peerAlerts = async (person, project = 11) =>
+    (await (await person.send("team")).json()).find(
+      (g) => g.projectId === project,
+    ).peerAlerts;
   for (const role of ["editor", "artist", "ad"]) {
     assert.equal((await setRole(role)).status, 200);
     assert.equal(
@@ -268,6 +298,18 @@ test("sharing isolates projects, protects contacts and enforces role changes and
   const [notice] = await alerts();
   assert.equal(notice.author, "Writer");
   assert.equal(notice.project, "Shared");
+  assert.deepEqual(await peerAlerts(member), []);
+  assert.deepEqual(await peerAlerts(other, 12), []);
+  await pending.send("team/" + pendingGrant, { action: "accept" }, "PATCH");
+  assert.deepEqual(await peerAlerts(pending), []);
+  const [firstPeerAlert] = await peerAlerts(other);
+  assert.equal(firstPeerAlert.author, "Writer");
+  assert.equal(firstPeerAlert.draft, notice.draft);
+  const acknowledge = "team/" + otherGrant + "/script-alert";
+  await other.send(acknowledge, firstPeerAlert, "PATCH");
+  assert.deepEqual(await peerAlerts(other), []);
+  assert.deepEqual(await peerAlerts(peer), [firstPeerAlert]);
+  assert.deepEqual(await alerts(), [notice]);
   assert.deepEqual(await (await other.send("script-alerts")).json(), []);
   assert.equal((await shared("script-alerts")).status, 403);
   const latest = await (await owner.send("workspace")).json();
@@ -287,6 +329,9 @@ test("sharing isolates projects, protects contacts and enforces role changes and
   assert.equal((await edit(1, "New cut")).status, 200);
   assert.deepEqual(await alerts(), [notice]);
   assert.equal((await edit(2, "Next cut")).status, 200);
+  await other.send(acknowledge, firstPeerAlert, "PATCH");
+  assert.equal((await peerAlerts(peer)).length, 1);
+  assert.notEqual((await peerAlerts(other))[0].draft, firstPeerAlert.draft);
   await owner.send("script-alerts", notice, "PATCH");
   const unread = await alerts();
   assert.equal(unread.length, 1);
@@ -365,7 +410,7 @@ test("sharing isolates projects, protects contacts and enforces role changes and
   );
   assert.deepEqual(await (await member.send("team")).json(), []);
   const user = await db.collection("users").findOne({ name: "Owner" });
-  assert.equal(user.team.length, 0);
+  assert.ok(user.team.every((g) => g.projectId === 12));
   assert.equal(user.feedback?.[11], undefined);
 });
 
@@ -496,9 +541,42 @@ test(
     await writer.locator(".prep").waitFor();
     assert.equal(await writer.getByLabel("Scene heading").count(), 0);
     await writer.getByRole("link", { name: "Edit script" }).click();
+    const peer = await session("peer");
+    const headers = { "X-CreatorHub": "1" };
+    const invited = await owner.request.post(url + "/api/projects/42/team", {
+      headers,
+      data: { email: "peer@example.com", role: "ad" },
+    });
+    assert.ok(invited.ok());
+    const [membership] = await (
+      await peer.request.get(url + "/api/team")
+    ).json();
+    assert.ok(
+      (
+        await peer.request.patch(url + "/api/team/" + membership.id, {
+          headers,
+          data: { action: "accept" },
+        })
+      ).ok(),
+    );
+    await peer.goto(url);
     await writer.getByLabel("Scene heading").fill("EXT. VALLEY - DAWN");
     await writer.getByText("Saved", { exact: true }).waitFor();
     await writer.getByLabel("Back to project").click();
+    await peer.evaluate(() => window.dispatchEvent(new Event("focus")));
+    const peerNotice = peer.getByRole("region", {
+      name: "Script notifications",
+    });
+    await peerNotice.getByText(/writer \(AD\) edited the script/i).waitFor();
+    await peerNotice.getByRole("button", { name: "View changes" }).click();
+    await peer
+      .locator(".versions")
+      .getByText(/Saved by writer/)
+      .waitFor();
+    assert.deepEqual(
+      (await (await peer.request.get(url + "/api/team")).json())[0].peerAlerts,
+      [],
+    );
     await owner.evaluate(() => window.dispatchEvent(new Event("focus")));
     const alert = owner.getByRole("region", { name: "Script notifications" });
     await alert.getByText("First light").waitFor();
@@ -556,7 +634,11 @@ test(
       .waitFor();
     await owner.goto(url + "/projects/42/team");
     owner.once("dialog", (d) => d.accept());
-    await owner.getByRole("button", { name: "Remove", exact: true }).click();
+    await owner
+      .locator(".team-row")
+      .filter({ has: change })
+      .getByRole("button", { name: "Remove", exact: true })
+      .click();
     await change.waitFor({ state: "detached" });
     await writer.reload();
     await writer.getByText("Return to team").waitFor();

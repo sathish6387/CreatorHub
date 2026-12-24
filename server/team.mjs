@@ -87,6 +87,12 @@ export async function installTeam(api, users) {
               grant.accepted && grant.role === "ad"
                 ? grant.scriptAlert
                 : undefined,
+            peerAlerts:
+              grant.accepted && grant.role === "ad"
+                ? Object.entries(grant.peerAlerts || {}).map(
+                    ([writer, alert]) => ({ ...alert, writer }),
+                  )
+                : undefined,
             project: project.name,
             owner: owner.name,
             projectId: project.id,
@@ -96,19 +102,21 @@ export async function installTeam(api, users) {
     res.json(result);
   });
   api.patch("/team/:id/script-alert", async (req, res) => {
+    const writer = z.uuid().optional().parse(req.body.writer);
+    const field = writer ? "peerAlerts." + writer : "scriptAlert";
     const match = {
       id: z.uuid().parse(req.params.id),
       member: String(req.actor),
       accepted: true,
       role: "ad",
-      "scriptAlert.draft": z
+      [field + ".draft"]: z
         .string()
         .regex(/^[a-f0-9]{32}$/)
         .parse(req.body.draft),
     };
     await users.updateOne(
       { team: { $elemMatch: match } },
-      { $unset: { "team.$.scriptAlert": "" } },
+      { $unset: { ["team.$." + field]: "" } },
     );
     res.json({ ok: true });
   });
@@ -206,7 +214,9 @@ export async function installTeam(api, users) {
         ? { $pull: { team: match } }
         : {
             $set: { "team.$.role": value },
-            ...(value !== "ad" && { $unset: { "team.$.scriptAlert": "" } }),
+            ...(value !== "ad" && {
+              $unset: { "team.$.scriptAlert": "", "team.$.peerAlerts": "" },
+            }),
           },
     );
     if (!result.matchedCount) return denied(res);

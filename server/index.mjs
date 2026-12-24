@@ -714,6 +714,20 @@ export async function makeApp(db, config = settings(process.env)) {
             at: value.updatedAt,
             draft: staged.at(-1)._id,
           };
+          // Keep one unread revision per writer, independent of the owner's alerts.
+          options.arrayFilters = [
+            {
+              "peer.projectId": projectId,
+              "peer.role": "ad",
+              "peer.accepted": true,
+              "peer.member": { $ne: String(req.actor) },
+            },
+          ];
+          update.$set["team.$[peer].peerAlerts." + grant] = {
+            author,
+            at: value.updatedAt,
+            draft: staged.at(-1)._id,
+          };
         } else if (changed && !req.access && existing.team?.length) {
           // Store each AD's unread draft on their own grant in the same write.
           options.arrayFilters = [

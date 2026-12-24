@@ -67,7 +67,7 @@ Recipients can accept or decline in **Team** or directly on the dashboard. The b
 
 - Owners manage invitations, change roles, remove members, delete projects and moderate feedback.
 - Owners and Assistant Directors (ADs) can edit scripts. Only owners can restore drafts. Editors and ADs can manage production plans and contacts.
-- When the owner changes a script, each accepted AD receives a dashboard alert. AD edits notify the owner. The bell groups unread saves by writer and project. **View changes** opens the corresponding draft in Script Updates. **Mark as read** clears only your alert. ADs can also open Script Updates from the shared project to read and compare drafts. Only owners can restore drafts.
+- When the owner changes a script, each accepted AD receives a dashboard alert. AD edits notify the owner and all other accepted ADs on that project. The bell groups unread saves by writer and project. **View changes** opens the corresponding draft in Script Updates. **Mark as read** clears only your alert. ADs can also open Script Updates from the shared project to read and compare drafts. Only owners can restore drafts.
 - Reviewers and Artists can read the current screenplay and add feedback. They cannot open drafts, scene planning notes or the production directory.
 
 Use the scene selector in Feedback to post a scene note or choose the whole project. Members can delete their own notes. Owners and editors can resolve or reopen notes. Refresh lists for updates. Each project supports up to 200 notes. An owner can have up to 500 pending and accepted memberships across projects.

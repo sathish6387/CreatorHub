@@ -43,16 +43,20 @@ export default function Invitations() {
       if (ticket !== sequence.current.ticket) return;
       const next = [
         ...rows
-          .filter((g) => g.scriptAlert)
-          .map((g) => ({
-            ...g.scriptAlert,
-            project: g.project,
-            projectId: g.projectId,
-            grant: g.id,
-            id: "owner-edit-" + g.id,
-            owner: g.scriptAlert.author,
-            shared: true,
-          })),
+          .flatMap((g) =>
+            [g.scriptAlert, ...(g.peerAlerts || [])]
+              .filter(Boolean)
+              .map((alert) => ({
+                ...alert,
+                project: g.project,
+                projectId: g.projectId,
+                grant: g.id,
+                id: "shared-edit-" + g.id + "-" + (alert.writer || "owner"),
+                owner: alert.author,
+                shared: true,
+              })),
+          )
+          .sort((a, b) => b.at.localeCompare(a.at)),
         ...alerts.map((a) => ({
           ...a,
           id: "edit-" + a.grant,
@@ -129,7 +133,10 @@ export default function Invitations() {
       if (invite.draft) {
         const { projectId, grant, draft } = invite;
         if (invite.shared)
-          await request("team/" + grant + "/script-alert", "PATCH", { draft });
+          await request("team/" + grant + "/script-alert", "PATCH", {
+            draft,
+            writer: invite.writer,
+          });
         else
           await request("script-alerts", "PATCH", { projectId, grant, draft });
         if (action === "view") {
@@ -236,7 +243,8 @@ export default function Invitations() {
               {invite.draft ? (
                 <p>
                   <strong>{invite.author}</strong> (
-                  {invite.shared ? "Owner" : "AD"}) edited the script ·{" "}
+                  {invite.shared && !invite.writer ? "Owner" : "AD"}) edited the
+                  script ·{" "}
                   <time
                     dateTime={invite.at}
                     title={new Date(invite.at).toLocaleString()}
