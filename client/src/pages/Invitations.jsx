@@ -241,6 +241,11 @@ export default function Invitations() {
             </span>
             <div className="invite-copy" aria-live="polite" aria-atomic="true">
               <h3>{invite.project}</h3>
+              {invite.episodes && (
+                <p>
+                  Episodes {invite.episodes.map((e) => e.number).join(", ")}
+                </p>
+              )}
               {invite.draft ? (
                 <p>
                   <strong>{invite.author}</strong> (

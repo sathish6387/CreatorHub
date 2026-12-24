@@ -253,6 +253,13 @@ export default function Episodes({
             <div className="episode-links">
               <Link
                 className="episode-updates"
+                aria-label={"Team & Feedback for episode " + e.number}
+                to={base + "/team?episode=" + e.id}
+              >
+                Team &amp; Feedback
+              </Link>
+              <Link
+                className="episode-updates"
                 aria-label={"Pre-production for episode " + e.number}
                 to={base + "/prep?episode=" + e.id}
               >

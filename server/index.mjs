@@ -5,7 +5,7 @@ import {
   seriesEpisodes,
   validSceneLinks,
 } from "./production.mjs";
-import { installTeam, sharedProfile } from "./team.mjs";
+import { installTeam, sharedProfile, selectedScript } from "./team.mjs";
 import express from "express";
 import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
@@ -962,6 +962,42 @@ export async function makeApp(db, config = settings(process.env)) {
       });
     }
     const author = req.identity?.name || existing.name;
+    // Freeze pre-episode invitations before a structural change can add new episodes.
+    if (
+      !req.access &&
+      key.startsWith("script:") &&
+      project?.type === "Web Series" &&
+      value.episodes &&
+      existing.team?.length
+    ) {
+      await users.updateOne(
+        {
+          ...match,
+          team: {
+            $elemMatch: {
+              projectId: projectNumber,
+              episodeIds: { $exists: false },
+            },
+          },
+        },
+        {
+          $set: {
+            "team.$[legacy].episodeIds": seriesEpisodes(
+              existing.data,
+              projectNumber,
+            ).map((e) => e.id),
+          },
+        },
+        {
+          arrayFilters: [
+            {
+              "legacy.projectId": projectNumber,
+              "legacy.episodeIds": { $exists: false },
+            },
+          ],
+        },
+      );
+    }
     const isScript = key.startsWith("script:");
     if (
       isScript &&
@@ -1063,6 +1099,12 @@ export async function makeApp(db, config = settings(process.env)) {
               "peer.role": "ad",
               "peer.accepted": true,
               "peer.member": { $ne: String(req.actor) },
+              ...(value.episodes && {
+                $or: [
+                  { "peer.episodeIds": episodeId || "unassigned" },
+                  { "peer.episodeIds": { $exists: false } },
+                ],
+              }),
             },
           ];
           update.$set["team.$[peer].peerAlerts." + grant] = {
@@ -1074,7 +1116,14 @@ export async function makeApp(db, config = settings(process.env)) {
         } else if (changed && !req.access && existing.team?.length) {
           // Store each AD's unread draft on their own grant in the same write.
           options.arrayFilters = [
-            { "ad.projectId": projectId, "ad.role": "ad", "ad.accepted": true },
+            {
+              "ad.projectId": projectId,
+              "ad.role": "ad",
+              "ad.accepted": true,
+              ...(value.episodes && {
+                "ad.episodeIds": episodeId || "unassigned",
+              }),
+            },
           ];
           update.$set["team.$[ad].scriptAlert"] = {
             author,
@@ -1103,10 +1152,12 @@ export async function makeApp(db, config = settings(process.env)) {
       );
     res.json({
       version: version + 1,
-      ...(isScript && value.episodes && { series: value }),
-      activity: isScript
-        ? { history: value.history, updatedAt: value.updatedAt }
-        : undefined,
+      ...(isScript &&
+        value.episodes && { series: selectedScript(value, req.allowed) }),
+      activity:
+        isScript && !req.allowed
+          ? { history: value.history, updatedAt: value.updatedAt }
+          : undefined,
     });
   });
   api.use((req, res) => fail(res, 404, "Unknown endpoint."));

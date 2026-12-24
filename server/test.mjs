@@ -481,6 +481,49 @@ test(
     await page.reload();
     await crew();
     await page.getByText("Pilot operator", { exact: true }).waitFor();
+    const reader = await browser.newPage();
+    reader.setDefaultTimeout(6500);
+    const email = "reviewer@example.com";
+    const headers = { "X-CreatorHub": "1" };
+    await reader.request.post(url + "/api/auth/register", {
+      headers,
+      data: { name: "Reader", email, password: randomUUID() },
+    });
+    await page.goto(page.url().split("/prep")[0]);
+    await page
+      .getByRole("link", { name: "Team & Feedback for episode 1", exact: true })
+      .click();
+    const choices = page.locator(".team-choices input");
+    assert.equal(await choices.nth(1).isChecked(), true);
+    assert.equal(await choices.nth(0).isChecked(), false);
+    await page.getByLabel("Account email").fill(email);
+    await click("Invite");
+    await page.getByText("Cancel invite").waitFor();
+    await page.getByLabel("Feedback note").fill("Pilot note only");
+    await click("Post note");
+    await page.getByText("Pilot note only", { exact: true }).waitFor();
+    await page.getByLabel("Feedback episode").selectOption({ index: 0 });
+    await page.getByText("No notes here yet.").waitFor();
+    assert.equal(await page.getByText("Cancel invite").count(), 0);
+    const [grant] = await (await reader.request.get(url + "/api/team")).json();
+    await reader.request.patch(url + "/api/team/" + grant.id, {
+      headers,
+      data: { action: "accept" },
+    });
+    await reader.goto(url + "/shared/" + grant.id + "/");
+    await reader.getByText("Pilot note only", { exact: true }).waitFor();
+    assert.equal(await reader.locator(".episode-history option").count(), 1);
+    assert.equal(await reader.getByText("Only the finale changes.").count(), 0);
+    await click("Manage all members");
+    await page.getByText("Edit episode access").click();
+    await page.locator(".team-edit input").first().check();
+    await click("Save access");
+    await page.getByText("Episodes 7, 1", { exact: true }).waitFor();
+    await reader.reload();
+    await reader
+      .getByText("Only the finale changes.", { exact: true })
+      .waitFor();
+    await reader.getByText("No notes here yet.").waitFor();
   },
 );
 
@@ -560,6 +603,150 @@ test("storyboard generation checks saved shots, limits requests and sends only r
     Array.from({ length: 9 }, () => request(path, body, cookie)),
   );
   assert.equal(rest.filter((r) => r.status === 429).length, 1);
+});
+test("series invitations restrict feedback, drafts, production, saves and alerts to assigned episodes", async (t) => {
+  const { request } = await setup(t);
+  async function register(name, data = {}) {
+    const email = name + "@example.com";
+    const login = await request("auth/register", {
+      email,
+      name,
+      password: randomUUID(),
+      data,
+    });
+    const cookie = login.headers.get("set-cookie").split(";")[0];
+    return {
+      email,
+      id: (await login.json()).user.id,
+      send: (path, body, method, grant) =>
+        request(path, body, cookie, method, grant),
+    };
+  }
+  const a = randomUUID(),
+    b = randomUUID(),
+    c = randomUUID();
+  const episodes = [a, b, c].map((id, i) => ({
+    id,
+    title: ["Pilot", "Confidential", "Finale"][i],
+    number: i + 1,
+    activeSceneId: "scene" + i,
+  }));
+  const scenes = episodes.map((e) => ({
+    episodeId: e.id,
+    id: e.activeSceneId,
+    title: "Scene",
+    heading: e.title,
+    blocks: [],
+  }));
+  const owner = await register("Producer", {
+    projects: [{ ...film(22, "Series"), type: "Web Series" }],
+  });
+  const ad = await register("Assistant");
+  const team = "projects/22/team",
+    notes = "projects/22/notes?episode=",
+    drafts = "projects/22/drafts";
+  const save = (account, version, value) => ({ account, version, value });
+  const script = "workspace/script:22";
+  assert.equal(
+    (
+      await owner.send(
+        script,
+        save(owner.id, 0, { episodes, scenes, activeSceneId: "scene0" }),
+        "PUT",
+      )
+    ).status,
+    200,
+  );
+  const invite = (episodeIds) =>
+    owner.send(team, { email: ad.email, role: "ad", episodeIds });
+  for (const ids of [undefined, [], [randomUUID()], [a, a]])
+    assert.equal((await invite(ids)).status, 400);
+  assert.equal((await invite([a, c])).status, 200);
+  const inbox = async () => (await (await ad.send("team")).json())[0];
+  const grant = await inbox();
+  assert.deepEqual(
+    grant.episodes.map((e) => e.number),
+    [1, 3],
+  );
+  await ad.send("team/" + grant.id, { action: "accept" }, "PATCH");
+  const shared = (path, body, method) => ad.send(path, body, method, grant.id);
+  const workspace = async () => (await (await shared("workspace")).json()).data;
+  assert.deepEqual(
+    (await workspace())["script:22"].episodes.map((e) => e.id),
+    [a, c],
+  );
+  assert.equal(
+    (await shared(notes + a, { sceneId: "scene0", body: "Pilot feedback" }))
+      .status,
+    200,
+  );
+  assert.equal(
+    (await shared(notes + a, { sceneId: "scene1", body: "Wrong episode" }))
+      .status,
+    403,
+  );
+  assert.deepEqual(await (await shared(notes + c)).json(), []);
+  const [note] = await (await owner.send(notes + a)).json();
+  assert.equal(
+    (await shared(notes + c, { id: note.id }, "DELETE")).status,
+    403,
+  );
+  for (const path of [notes + b, drafts, drafts + "?episode=" + b])
+    assert.equal((await shared(path)).status, 403);
+  const edit = (i) => ({
+    episodeId: episodes[i].id,
+    activeSceneId: scenes[i].id,
+    scenes: [{ ...scenes[i], heading: "Edited " + i }],
+  });
+  assert.equal(
+    (await shared(script, save(ad.id, 1, edit(1)), "PUT")).status,
+    403,
+  );
+  const plan = { cast: [], characters: [], crew: [], locations: [] };
+  const prep = { ...save(owner.id, 1, plan), episodeId: b };
+  assert.equal(
+    (await shared("workspace/prep:22", { ...prep, account: ad.id }, "PUT"))
+      .status,
+    403,
+  );
+  assert.equal(
+    (await owner.send("workspace/prep:22", prep, "PUT")).status,
+    200,
+  );
+  assert.deepEqual((await workspace())["prep:22"].byEpisode, {});
+  assert.equal(
+    (await owner.send(script, save(owner.id, 2, edit(1)), "PUT")).status,
+    200,
+  );
+  assert.equal((await inbox()).scriptAlert, undefined);
+  const saved = await shared(script, save(ad.id, 3, edit(0)), "PUT");
+  assert.equal(saved.status, 200);
+  assert.doesNotMatch(await saved.text(), /Confidential|Edited 1|scene1/);
+  const { entries } = await (await shared(drafts + "?episode=" + a)).json();
+  const draft = drafts + "/" + entries[0]._id;
+  assert.equal((await shared(draft)).status, 403);
+  assert.equal((await shared(draft + "?episode=" + b)).status, 403);
+  assert.doesNotMatch(
+    await (await shared(draft + "?episode=" + a)).text(),
+    /Edited 1|scene1/,
+  );
+  assert.equal(
+    (await owner.send(script, save(owner.id, 4, edit(2)), "PUT")).status,
+    200,
+  );
+  assert.equal((await inbox()).scriptAlert.episodeId, c);
+  assert.equal(
+    (await owner.send(team + "/" + grant.id, { episodeIds: [a] }, "PATCH"))
+      .status,
+    200,
+  );
+  assert.equal((await inbox()).scriptAlert, undefined);
+  assert.equal((await shared(notes + c)).status, 403);
+  assert.equal(
+    (await shared(script, save(ad.id, 5, edit(2)), "PUT")).status,
+    403,
+  );
+  assert.equal((await workspace())["script:22"].episodes.length, 1);
 });
 test("sharing isolates projects, protects contacts and enforces role changes and revocation", async (t) => {
   const { request, db } = await setup(t);

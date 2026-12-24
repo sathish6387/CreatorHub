@@ -2,6 +2,58 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { rateLimit } from "express-rate-limit";
 
+import { seriesEpisodes } from "./production.mjs";
+const selection = z
+  .array(z.union([z.uuid(), z.literal("original")]))
+  .min(1)
+  .refine((ids) => new Set(ids).size === ids.length);
+async function context(users, owner, id, extra = {}) {
+  const script = "data.script:" + id;
+  const user = await users.findOne(
+    { _id: owner, "data.projects.id": id },
+    {
+      projection: {
+        version: 1,
+        "data.projects.id": 1,
+        "data.projects.type": 1,
+        [script + ".episodes"]: 1,
+        [script + ".scenes.id"]: 1,
+        [script + ".scenes.episodeId"]: 1,
+        ["data.scenes:" + id + ".id"]: 1,
+        ...extra,
+      },
+    },
+  );
+  if (!user) return;
+  if (user.data.projects.find((p) => p.id === id)?.type === "Web Series") {
+    user.episodes = seriesEpisodes(user.data, id);
+    user.ids = user.episodes.map((e) => e.id);
+  }
+  return user;
+}
+function permittedIds(user, grant) {
+  return user.ids?.filter(
+    (id) => !grant.episodeIds || grant.episodeIds.includes(id),
+  );
+}
+function validSelection(user, ids) {
+  return user.ids
+    ? ids?.every((id) => user.ids.includes(id))
+    : ids === undefined;
+}
+export function selectedScript(script, ids) {
+  if (!ids || !script) return script;
+  const episodes = script.episodes?.filter((e) => ids.includes(e.id));
+  const scenes = script.scenes.filter((s) =>
+    ids.includes(s.episodeId || "original"),
+  );
+  return {
+    unified: true,
+    episodes,
+    scenes,
+    activeSceneId: episodes?.[0]?.activeSceneId || scenes[0]?.id,
+  };
+}
 const role = z.enum(["editor", "reviewer", "ad", "artist"]);
 const projectId = z.coerce.number().int().positive();
 const error = (res, status, message) =>
@@ -46,10 +98,35 @@ export async function installTeam(api, users) {
       (planner && req.method === "POST" && req.path === base + "/storyboard") ||
       (planner && req.method === "PUT" && req.path === "/workspace/prep:" + id);
     if (!permitted) return denied(res);
+    const userScope = await context(users, user._id, id);
+    if (!userScope || (!userScope.ids && access.episodeIds)) return denied(res);
+    req.allowed = permittedIds(userScope, access);
+    if (req.allowed) {
+      if (!req.allowed.length) return denied(res);
+      if (req.path !== "/workspace") {
+        const target =
+          req.path === "/workspace/script:" + id
+            ? (req.body.value?.episodeId ??
+              (!userScope.data["script:" + id]?.episodes
+                ? "original"
+                : undefined))
+            : req.method === "GET" || req.path === base + "/notes"
+              ? req.query.episode
+              : req.body.episodeId;
+        if (!req.allowed.includes(target)) return denied(res);
+      }
+    }
     req.access = access;
     req.owner = user._id;
     req.permission = {
-      team: { $elemMatch: { ...match, role: access.role, projectId: id } },
+      team: {
+        $elemMatch: {
+          ...match,
+          role: access.role,
+          projectId: id,
+          episodeIds: access.episodeIds ?? { $exists: false },
+        },
+      },
       "data.projects.id": id,
     };
     req.identity = await users.findOne({ _id: req.actor }, named);
@@ -67,6 +144,7 @@ export async function installTeam(api, users) {
             name: 1,
             "data.projects.id": 1,
             "data.projects.name": 1,
+            "data.projects.type": 1,
             team: 1,
           },
         },
@@ -78,25 +156,39 @@ export async function installTeam(api, users) {
         const project = owner.data.projects?.find(
           (p) => p.id === grant.projectId,
         );
-        if (project)
-          result.push({
-            id: grant.id,
-            accepted: grant.accepted,
-            role: grant.role,
-            scriptAlert:
-              grant.accepted && grant.role === "ad"
-                ? grant.scriptAlert
-                : undefined,
-            peerAlerts:
-              grant.accepted && grant.role === "ad"
-                ? Object.entries(grant.peerAlerts || {}).map(
-                    ([writer, alert]) => ({ ...alert, writer }),
-                  )
-                : undefined,
-            project: project.name,
-            owner: owner.name,
-            projectId: project.id,
-          });
+        if (!project) continue;
+        const scope =
+          project.type === "Web Series"
+            ? await context(users, owner._id, project.id)
+            : {};
+        if (!scope) continue;
+        const ids = permittedIds(scope, grant);
+        if (ids && !ids.length) continue;
+        const visible = (alert) => !ids || ids.includes(alert?.episodeId);
+        result.push({
+          episodes: scope.episodes
+            ?.filter((e) => ids.includes(e.id))
+            .map((e) => ({
+              number: e.number || 1,
+              title: e.title || "Original script",
+            })),
+          id: grant.id,
+          accepted: grant.accepted,
+          role: grant.role,
+          scriptAlert:
+            grant.accepted && grant.role === "ad" && visible(grant.scriptAlert)
+              ? grant.scriptAlert
+              : undefined,
+          peerAlerts:
+            grant.accepted && grant.role === "ad"
+              ? Object.entries(grant.peerAlerts || {})
+                  .filter(([, alert]) => visible(alert))
+                  .map(([writer, alert]) => ({ ...alert, writer }))
+              : undefined,
+          project: project.name,
+          owner: owner.name,
+          projectId: project.id,
+        });
       }
     }
     res.json(result);
@@ -138,10 +230,7 @@ export async function installTeam(api, users) {
   });
   api.get("/projects/:id/team", async (req, res) => {
     const id = projectId.parse(req.params.id);
-    const user = await users.findOne(
-      { _id: req.owner, "data.projects.id": id },
-      { projection: { team: 1 } },
-    );
+    const user = await context(users, req.owner, id, { team: 1 });
     if (!user) return denied(res);
     res.json(
       (user.team || [])
@@ -151,6 +240,7 @@ export async function installTeam(api, users) {
           role: g.role,
           accepted: g.accepted,
           email: g.email,
+          episodeIds: permittedIds(user, g),
           name: g.name,
         })),
     );
@@ -164,8 +254,13 @@ export async function installTeam(api, users) {
         .object({
           email: z.string().trim().toLowerCase().email().max(254),
           role,
+          episodeIds: selection.optional(),
         })
         .parse(req.body);
+      const user = await context(users, req.owner, id);
+      if (!user) return denied(res);
+      if (!validSelection(user, input.episodeIds))
+        return error(res, 400, "Select at least one available episode.");
       const target = await users.findOne({ email: input.email }, named);
       if (!target)
         return error(
@@ -188,6 +283,7 @@ export async function installTeam(api, users) {
         {
           _id: req.owner,
           "data.projects.id": id,
+          version: user.version,
           "team.499": { $exists: false },
           team: { $not: { $elemMatch: { projectId: id, member } } },
         },
@@ -207,16 +303,30 @@ export async function installTeam(api, users) {
       projectId: projectId.parse(req.params.id),
       id: z.uuid().parse(req.params.grant),
     };
-    const value = z.union([role, z.literal("remove")]).parse(req.body.role);
+    const episodeIds = selection.optional().parse(req.body.episodeIds);
+    const user = await context(users, req.owner, match.projectId);
+    if (!user) return denied(res);
+    if (episodeIds && !validSelection(user, episodeIds))
+      return error(res, 400, "Select available episodes.");
+    const value = z
+      .union([role, z.literal("remove")])
+      .optional()
+      .parse(req.body.role);
+    if (!value && !episodeIds)
+      return error(res, 400, "Choose an access change.");
     const result = await users.updateOne(
-      { _id: req.owner, team: { $elemMatch: match } },
+      { _id: req.owner, version: user.version, team: { $elemMatch: match } },
       value === "remove"
         ? { $pull: { team: match } }
         : {
-            $set: { "team.$.role": value },
-            ...(value !== "ad" && {
-              $unset: { "team.$.scriptAlert": "", "team.$.peerAlerts": "" },
-            }),
+            $set: {
+              ...(value && { "team.$.role": value }),
+              ...(episodeIds && { "team.$.episodeIds": episodeIds }),
+            },
+            ...(value &&
+              value !== "ad" && {
+                $unset: { "team.$.scriptAlert": "", "team.$.peerAlerts": "" },
+              }),
           },
     );
     if (!result.matchedCount) return denied(res);
@@ -228,11 +338,33 @@ export async function installTeam(api, users) {
     const field = "feedback." + id;
     const who = String(req.actor);
     const match = { _id: req.owner, "data.projects.id": id, ...req.permission };
+    const user = await context(users, req.owner, id, { [field]: 1 });
+    if (!user) return denied(res);
+    const targetEpisode = req.query.episode;
+    const archive = user.ids && !req.access && targetEpisode === "legacy";
+    if (
+      user.ids
+        ? !archive && !user.ids.includes(targetEpisode)
+        : targetEpisode !== undefined
+    )
+      return denied(res);
+    const scenes =
+      user.data["script:" + id]?.scenes || user.data["scenes:" + id] || [];
+    const sceneOwner = (sceneId) => {
+      const scene = scenes.find((s) => s.id === sceneId);
+      return scene && (scene.episodeId || "original");
+    };
+    const notes = (user.feedback?.[id] || []).filter((note) => {
+      if (!user.ids) return true;
+      const episode = note.episodeId || sceneOwner(note.sceneId);
+      return archive ? !user.ids.includes(episode) : episode === targetEpisode;
+    });
+    match.version = user.version;
     if (req.method === "GET") {
-      const user = await users.findOne(match, { projection: { [field]: 1 } });
-      if (!user) return denied(res);
+      if (!(await users.findOne(match, { projection: { _id: 1 } })))
+        return denied(res);
       return res.json(
-        (user.feedback?.[id] || []).map((n) => ({
+        notes.map((n) => ({
           id: n.id,
           author: n.author,
           mine: n.actor === who,
@@ -251,12 +383,20 @@ export async function installTeam(api, users) {
           body: z.string().trim().min(1).max(1500),
         })
         .parse(req.body);
+      if (
+        archive ||
+        (user.ids &&
+          input.sceneId &&
+          sceneOwner(input.sceneId) !== targetEpisode)
+      )
+        return denied(res);
       const actor =
         req.identity || (await users.findOne({ _id: req.actor }, named));
       const note = {
         ...input,
         id: randomUUID(),
         actor: who,
+        ...(user.ids && { episodeId: targetEpisode }),
         author: actor.name,
         at: new Date().toISOString(),
         resolved: false,
@@ -265,6 +405,7 @@ export async function installTeam(api, users) {
       update = { $push: { [field]: note } };
     } else {
       const target = { id: z.uuid().parse(req.body.id) };
+      if (!notes.some((n) => n.id === target.id)) return denied(res);
       if (req.method === "DELETE") {
         if (req.access) target.actor = who;
         update = { $pull: { [field]: target } };
@@ -301,10 +442,22 @@ export function sharedProfile(req, owner) {
   const { projectId: id, role } = req.access;
   const project = owner.data.projects.find((p) => p.id === id);
   const data = { projects: [project] };
-  const screenplay = owner.data["script:" + id];
+  const screenplay = selectedScript(owner.data["script:" + id], req.allowed);
   if (["ad", "editor"].includes(role)) {
-    for (const type of ["script", "prep", "scenes"])
-      data[type + ":" + id] = owner.data[type + ":" + id];
+    if (req.allowed) {
+      data["script:" + id] = screenplay;
+      const plans = owner.data["prep:" + id]?.byEpisode;
+      if (plans)
+        data["prep:" + id] = {
+          byEpisode: Object.fromEntries(
+            Object.entries(plans).filter(([key]) => req.allowed.includes(key)),
+          ),
+        };
+      if (!screenplay?.episodes && req.allowed.includes("original"))
+        data["scenes:" + id] = owner.data["scenes:" + id];
+    } else
+      for (const type of ["script", "prep", "scenes"])
+        data[type + ":" + id] = owner.data[type + ":" + id];
   } else if (screenplay) {
     data["script:" + id] = {
       unified: true,

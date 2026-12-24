@@ -1,8 +1,15 @@
 import { useEffect, useState, lazy, Suspense } from "react";
-import { Link, Route, Routes, useLocation } from "react-router-dom";
+import {
+  Link,
+  Route,
+  Routes,
+  useLocation,
+  useSearchParams,
+} from "react-router-dom";
 import ScriptEditorV2 from "./ScriptEditorV2";
 import Episodes from "./Episodes";
-import { selectedEpisode } from "../store";
+import "./episodes.css";
+import { selectedEpisode, episodesOf, episodeScenes } from "../store";
 import {
   FiArrowLeft,
   FiArrowUpRight,
@@ -10,7 +17,7 @@ import {
   FiUserPlus,
 } from "react-icons/fi";
 import { access, request } from "../api";
-import { projects, findProject, loadScenes } from "../store";
+import { projects, findProject } from "../store";
 import "./team.css";
 const roleLabel = {
   ad: "AD (Assistant Director)",
@@ -95,6 +102,13 @@ function Inbox() {
         <div className="team-row" key={g.id}>
           <div>
             <strong>{g.project}</strong>
+            {g.episodes && (
+              <p>
+                {g.episodes
+                  .map((e) => "Ep. " + e.number + " · " + e.title)
+                  .join(", ")}
+              </p>
+            )}
             <p>
               {g.owner} · {roleLabel[g.role]} {g.accepted ? "" : "· Invitation"}
             </p>
@@ -161,20 +175,48 @@ function Roles() {
     </>
   );
 }
-function Members({ project }) {
+function EpisodeChecks({ episodes, checked }) {
+  return (
+    <fieldset className="team-choices">
+      <legend>Episode access</legend>
+      {episodes.map((e) => (
+        <label key={e.id}>
+          <input
+            type="checkbox"
+            name="episodes"
+            value={e.id}
+            defaultChecked={checked.includes(e.id)}
+          />
+          Episode {e.number} · {e.title}
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+function Members({ project, episode }) {
+  const episodes = episodesOf(project);
+  const [all, showAll] = useState(false);
+  const [warning, warn] = useState("");
+  function chosen(form) {
+    const ids = new FormData(form).getAll("episodes");
+    warn(ids.length ? "" : "Choose at least one episode.");
+    return ids.length ? ids : null;
+  }
   const { rows, change, busy, status, retry } = useRows(
     "projects/" + project.id + "/team",
   );
   async function invite(e) {
     e.preventDefault();
     const form = e.currentTarget;
-    if (await change("POST", Object.fromEntries(new FormData(form))))
-      form.reset();
+    const { email, role } = Object.fromEntries(new FormData(form));
+    const episodeIds = episode ? chosen(form) : undefined;
+    if (episodeIds === null) return;
+    if (await change("POST", { email, role, episodeIds })) form.reset();
   }
   return (
     <section className="team-members">
       <div className="team-title">
-        <h2>Project access</h2>
+        <h2>{episode ? "Episode access" : "Project access"}</h2>
         {retry}
       </div>
       <p>
@@ -199,6 +241,9 @@ function Members({ project }) {
             <Roles />
           </select>
         </label>
+        {episode && (
+          <EpisodeChecks episodes={episodes} checked={[episode.id]} />
+        )}
         <button className="gold" disabled={busy}>
           <FiUserPlus />
           Invite
@@ -208,45 +253,105 @@ function Members({ project }) {
         Registered users see invitations on their dashboard and in Team. No
         email is sent.
       </p>
+      {warning && <p role="alert">{warning}</p>}
       {status}
-      {rows?.map((g) => (
-        <div key={g.id} className="team-row">
-          <div>
-            <strong>{g.name}</strong>
-            <p>
-              {g.email} · {g.accepted ? "Active" : "Invited"}
-            </p>
+      {episode && (
+        <>
+          <div className="team-title team-scope">
+            <strong>{all ? "Series team" : "Episode team"}</strong>
+            <button onClick={() => showAll(!all)}>
+              {all ? "Show episode team" : "Manage all members"}
+            </button>
           </div>
-          <select
-            disabled={busy}
-            aria-label={"Access for " + g.email}
-            value={g.role}
-            onChange={(e) =>
-              change("PATCH", { role: e.target.value }, "/" + g.id)
-            }
-          >
-            <Roles />
-          </select>
-          <button
-            disabled={busy}
-            onClick={() => {
-              if (window.confirm("Remove access for " + g.name + "?"))
-                change("PATCH", { role: "remove" }, "/" + g.id);
-            }}
-          >
-            {g.accepted ? "Remove" : "Cancel invite"}
-          </button>
-        </div>
-      ))}
+          <p>
+            Each member has one role across their selected episodes. Edit their
+            access to add or remove episodes.
+          </p>
+        </>
+      )}
+      {rows
+        ?.filter((g) => !episode || all || g.episodeIds?.includes(episode.id))
+        .map((g) => (
+          <div key={g.id} className="team-row">
+            <div>
+              <strong>{g.name}</strong>
+              <p>
+                {g.email} · {g.accepted ? "Active" : "Invited"}
+              </p>
+              {episode && (
+                <p>
+                  {g.episodeIds.length
+                    ? "Episodes " +
+                      episodes
+                        .filter((e) => g.episodeIds.includes(e.id))
+                        .map((e) => e.number)
+                        .join(", ")
+                    : "No current episodes"}
+                </p>
+              )}
+            </div>
+            <select
+              disabled={busy}
+              aria-label={"Access for " + g.email}
+              value={g.role}
+              onChange={(e) =>
+                change("PATCH", { role: e.target.value }, "/" + g.id)
+              }
+            >
+              <Roles />
+            </select>
+            <button
+              disabled={busy}
+              onClick={() => {
+                if (
+                  window.confirm(
+                    "Remove access for " +
+                      g.name +
+                      (episode ? " across all episodes?" : "?"),
+                  )
+                )
+                  change("PATCH", { role: "remove" }, "/" + g.id);
+              }}
+            >
+              {g.accepted
+                ? episode
+                  ? "Remove from series"
+                  : "Remove"
+                : "Cancel invite"}
+            </button>
+            {episode && (
+              <details className="team-edit" key={g.episodeIds.join(",")}>
+                <summary>Edit episode access</summary>
+                <form
+                  onSubmit={async (event) => {
+                    event.preventDefault();
+                    const episodeIds = chosen(event.currentTarget);
+                    if (episodeIds)
+                      await change("PATCH", { episodeIds }, "/" + g.id);
+                  }}
+                >
+                  <EpisodeChecks episodes={episodes} checked={g.episodeIds} />
+                  <button className="gold" disabled={busy}>
+                    Save access
+                  </button>
+                </form>
+              </details>
+            )}
+          </div>
+        ))}
     </section>
   );
 }
 
-function Notes({ project, role = "owner" }) {
+function Notes({ project, role = "owner", episode }) {
+  const archive = episode?.id === "legacy";
   const { rows, change, busy, status, retry } = useRows(
-    "projects/" + project.id + "/notes",
+    "projects/" +
+      project.id +
+      "/notes" +
+      (episode ? "?episode=" + episode.id : ""),
   );
-  const scenes = loadScenes(project);
+  const scenes = episodeScenes(project, episode);
   const [scene, setScene] = useState("");
   const [open, filter] = useState(false);
   const visible = rows?.filter(
@@ -264,42 +369,52 @@ function Notes({ project, role = "owner" }) {
         <h2>Feedback</h2>
         {retry}
       </div>
-      <p>Everyone with project access can see these notes.</p>
-      <form onSubmit={post}>
-        <select
-          aria-label="Feedback scene"
-          value={scene}
-          onChange={(e) => setScene(e.target.value)}
-        >
-          <option value="">Whole project</option>
-          {scenes.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.title} · {s.heading || "Untitled scene"}
+      <p>
+        {archive
+          ? "Earlier series notes without a current episode are visible only to you."
+          : episode
+            ? "Only people with access to this episode can see these notes."
+            : "Everyone with project access can see these notes."}
+      </p>
+      {!archive && (
+        <form onSubmit={post}>
+          <select
+            aria-label="Feedback scene"
+            value={scene}
+            onChange={(e) => setScene(e.target.value)}
+          >
+            <option value="">
+              {episode ? "Whole episode" : "Whole project"}
             </option>
-          ))}
-        </select>
-        <textarea
-          aria-label="Feedback note"
-          name="body"
-          disabled={busy}
-          required
-          maxLength={1500}
-          placeholder="Leave a note for the team"
-        />
-        <div className="team-title">
-          <label>
-            <input
-              type="checkbox"
-              checked={open}
-              onChange={(e) => filter(e.target.checked)}
-            />{" "}
-            Open only
-          </label>
-          <button className="gold" disabled={busy}>
-            Post note
-          </button>
-        </div>
-      </form>
+            {scenes.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.title} · {s.heading || "Untitled scene"}
+              </option>
+            ))}
+          </select>
+          <textarea
+            aria-label="Feedback note"
+            name="body"
+            disabled={busy}
+            required
+            maxLength={1500}
+            placeholder="Leave a note for the team"
+          />
+          <div className="team-title">
+            <label>
+              <input
+                type="checkbox"
+                checked={open}
+                onChange={(e) => filter(e.target.checked)}
+              />{" "}
+              Open only
+            </label>
+            <button className="gold" disabled={busy}>
+              Post note
+            </button>
+          </div>
+        </form>
+      )}
       {status}
       {visible?.length === 0 && <p>No notes here yet.</p>}
       {visible
@@ -312,7 +427,11 @@ function Notes({ project, role = "owner" }) {
               {n.sceneId
                 ? scenes.find((s) => s.id === n.sceneId)?.title ||
                   "Removed scene"
-                : "Project"}
+                : episode
+                  ? archive
+                    ? "Series"
+                    : "Episode " + episode.number
+                  : "Project"}
             </strong>
             <p>
               {new Date(n.at).toLocaleString()} ·{" "}
@@ -346,6 +465,32 @@ function Notes({ project, role = "owner" }) {
   );
 }
 
+function EpisodeMenu({ project, episode, owner }) {
+  const [, setParams] = useSearchParams();
+  return (
+    <div className="episode-history">
+      <label>
+        Feedback episode
+        <select
+          value={episode?.id || ""}
+          onChange={(e) => setParams({ episode: e.target.value })}
+        >
+          {!episode && (
+            <option value="" disabled>
+              Choose an episode
+            </option>
+          )}
+          {episodesOf(project).map((e) => (
+            <option key={e.id} value={e.id}>
+              Episode {e.number} · {e.title}
+            </option>
+          ))}
+          {owner && <option value="legacy">Previous series notes</option>}
+        </select>
+      </label>
+    </div>
+  );
+}
 function Shared() {
   const { role, projectId, owner } = access();
   const project = findProject(projectId);
@@ -354,6 +499,11 @@ function Shared() {
     { pathname } = location;
   const series = project.type === "Web Series";
   const episode = series ? selectedEpisode(project, location) : undefined;
+  const reading =
+    episode ||
+    (!new URLSearchParams(location.search).has("episode")
+      ? episodesOf(project)[0]
+      : undefined);
   const planner = ["ad", "editor"].includes(role);
   const canWrite = role === "ad";
   if (canWrite && pathname === base + "/script" && (!series || episode))
@@ -388,24 +538,29 @@ function Shared() {
         Shared by {owner} · {roleLabel[role]} ·{" "}
         {canWrite ? "Can edit script" : "Read-only script"}
       </p>
-      <div className="team-columns">
-        <div className="team-reader">
-          <h2>Screenplay</h2>
-          {loadScenes(project).map((s) => (
-            <article key={s.id}>
-              <h3>
-                {s.title} · {s.heading || "Untitled scene"}
-              </h3>
-              {s.blocks.map((b) => (
-                <p key={b.id} className={b.type}>
-                  {b.content}
-                </p>
-              ))}
-            </article>
-          ))}
+      {series && <EpisodeMenu project={project} episode={reading} />}
+      {series && !reading ? (
+        <p>Episode unavailable.</p>
+      ) : (
+        <div key={reading?.id} className="team-columns">
+          <div className="team-reader">
+            <h2>Screenplay</h2>
+            {episodeScenes(project, reading).map((s) => (
+              <article key={s.id}>
+                <h3>
+                  {s.title} · {s.heading || "Untitled scene"}
+                </h3>
+                {s.blocks.map((b) => (
+                  <p key={b.id} className={b.type}>
+                    {b.content}
+                  </p>
+                ))}
+              </article>
+            ))}
+          </div>
+          <Notes project={project} role={role} episode={reading} />
         </div>
-        <Notes project={project} role={role} />
-      </div>
+      )}
     </section>
   );
   return (
@@ -424,7 +579,11 @@ function Shared() {
                   ? "page"
                   : undefined
               }
-              to={base + path}
+              to={
+                base +
+                path +
+                (reading && path !== "/script" ? "?episode=" + reading.id : "")
+              }
             >
               {name}
             </Link>
@@ -454,8 +613,17 @@ function Shared() {
 }
 
 export default function Team({ project, shared }) {
+  const [params] = useSearchParams();
   if (shared) return <Shared />;
   if (!project) return <Inbox />;
+  const series = project.type === "Web Series";
+  const list = episodesOf(project);
+  const archive = series && params.get("episode") === "legacy";
+  const episode = archive
+    ? { id: "legacy" }
+    : params.has("episode")
+      ? list.find((e) => e.id === params.get("episode"))
+      : list[0];
   return (
     <section className="team-page">
       <Link to={"/projects/" + project.id}>
@@ -463,10 +631,19 @@ export default function Team({ project, shared }) {
         Back to project
       </Link>
       <h1>{project.name}</h1>
-      <div className="team-columns">
-        <Members project={project} />
-        <Notes project={project} />
-      </div>
+      {series && <EpisodeMenu project={project} episode={episode} owner />}
+      {series && !episode ? (
+        <p>
+          {list.length
+            ? "Select an available episode."
+            : "Add an episode before inviting your team."}
+        </p>
+      ) : (
+        <div key={episode?.id || project.id} className="team-columns">
+          {!archive && <Members project={project} episode={episode} />}
+          <Notes project={project} episode={episode} />
+        </div>
+      )}
     </section>
   );
 }
