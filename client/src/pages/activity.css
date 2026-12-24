@@ -1,0 +1,128 @@
+.activity-filters,
+.activity-meta,
+.activity-row summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.activity-filters {
+  margin: 0 0 18px;
+}
+.activity-filters select {
+  background: #191a1c;
+  color: #eee;
+  border: 1px solid var(--line);
+  padding: 9px 12px;
+  border-radius: 9px;
+  max-width: 100%;
+  min-width: 0;
+  font-size: 14px;
+  text-overflow: ellipsis;
+}
+.activity-filters button,
+.more-events,
+.activity-row summary {
+  font-size: 13px;
+  color: var(--gold);
+  cursor: pointer;
+}
+.activity-day > h3 {
+  font-size: 13px;
+  font-weight: 600;
+  color: #c0c1c5;
+  background: #ffffff05;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.activity-row + .activity-row,
+.activity-day + .activity-day {
+  border-top: 1px solid var(--line);
+}
+.activity-row {
+  padding: 16px 20px;
+  overflow-wrap: anywhere;
+}
+.feed .activity-row > a {
+  padding: 0;
+  align-items: flex-start;
+  gap: 12px;
+}
+.activity-avatar {
+  background: #332b21;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--gold);
+}
+.activity-copy {
+  min-width: 0;
+  flex: 1;
+}
+.activity-meta {
+  gap: 4px 12px;
+  margin-top: 4px;
+  color: var(--muted);
+}
+.activity-meta small,
+.activity-meta time {
+  margin: 0;
+  font-size: 12px;
+}
+.activity-row .excerpt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+  max-width: 55ch;
+}
+.activity-row summary {
+  margin: 9px 0 0 48px;
+  width: fit-content;
+  list-style: none;
+  gap: 5px;
+}
+.activity-row summary::-webkit-details-marker {
+  display: none;
+}
+.activity-row details[open] summary svg {
+  transform: rotate(180deg);
+}
+.activity-row .diff {
+  max-height: 420px;
+  overflow: auto;
+  margin-top: 12px;
+}
+.activity-row .diff article:first-child {
+  margin-top: 0;
+}
+.activity-row .diff img {
+  max-width: 100%;
+}
+.feed > p,
+.more-events {
+  padding: 18px;
+}
+@media (max-width: 580px) {
+  .activity-row {
+    padding: 14px;
+  }
+  .feed .activity-meta time {
+    margin-left: 0;
+    white-space: normal;
+  }
+  .activity-meta {
+    display: grid;
+  }
+  .activity-filters select {
+    flex: 1 1 135px;
+  }
+  .activity-row summary {
+    min-height: 30px;
+  }
+}

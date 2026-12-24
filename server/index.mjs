@@ -187,6 +187,7 @@ async function episodeHistory(drafts, filter, target) {
         at: 1,
         label: 1,
         episodeEdits: 1,
+        member: 1,
         scenes: {
           $cond: [
             { $isArray: "$episodeEdits" },
@@ -218,6 +219,8 @@ async function episodeHistory(drafts, filter, target) {
       at: d.at,
       role: d.role,
       label: edit.label,
+      member: d.member,
+      activity: edit.activity,
       sceneId: edit.sceneId,
       heading: edit.heading,
     });
@@ -423,7 +426,90 @@ const lifetime = 7 * 24 * 3600000;
 const cookieName = "creatorhub_session";
 const publicFields = { name: 1, email: 1, data: 1, version: 1, created: 1 };
 // Build the feed from saved scenes and the authenticated writer, never a submitted byline.
-function scriptActivity(old, value, author, role) {
+// Keep one compact summary per save. Full snapshots remain independent of this feed.
+function describeEdit(old, rows, activeId, reason) {
+  const before = new Map(old.map((s) => [s.id, s]));
+  const after = new Set(rows.map((s) => s.id));
+  const added = rows.filter((s) => !before.has(s.id));
+  const removed = old.filter((s) => !after.has(s.id));
+  const edits = rows.filter((s) => {
+    const prior = before.get(s.id);
+    return (
+      prior &&
+      JSON.stringify({ ...prior, title: undefined, episodeId: undefined }) !==
+        JSON.stringify({ ...s, title: undefined, episodeId: undefined })
+    );
+  });
+  const focus =
+    added.find((s) => s.id === activeId) ||
+    added[0] ||
+    removed[0] ||
+    edits.find((s) => s.id === activeId) ||
+    edits[0] ||
+    rows.find((s) => s.id === activeId) ||
+    rows[0];
+  if (!focus) return;
+  const label = focus.title.replace(/^Episode [0-9]+ · /, "");
+  const kinds = [];
+  const isDialogue = (b) =>
+    ["dialogue", "character", "parenthetical"].includes(b.type);
+  if (
+    added.some((s) => s.blocks.some((b) => isDialogue(b) && b.content.trim()))
+  )
+    kinds.push("dialogue");
+  if (added.length) kinds.push("added");
+  if (removed.length) kinds.push("deleted");
+  for (const row of edits) {
+    const prev = before.get(row.id);
+    const dialogue = (s) => s.blocks.filter(isDialogue);
+    if (JSON.stringify(dialogue(prev)) !== JSON.stringify(dialogue(row)))
+      kinds.push("dialogue");
+    const other = (s) =>
+      JSON.stringify({
+        ...s,
+        title: undefined,
+        blocks: s.blocks.filter((b) => !isDialogue(b)),
+      });
+    if (other(prev) !== other(row)) kinds.push("scene");
+  }
+  if (!kinds.length) kinds.push("scene");
+  const count = added.length + removed.length + edits.length;
+  const priorBlocks = new Map(
+    before.get(focus.id)?.blocks.map((b) => [b.id, b.content]),
+  );
+  const excerpt = removed.includes(focus)
+    ? undefined
+    : focus.blocks
+        .find((b) => b.content && priorBlocks.get(b.id) !== b.content)
+        ?.content.slice(0, 150);
+  const title =
+    reason ||
+    (count > 1
+      ? "Updated " + count + " scenes"
+      : added.length
+        ? "Added " + label
+        : removed.length
+          ? "Deleted " + label
+          : kinds[0] === "dialogue"
+            ? "Modified character dialogue · " + label
+            : edits.length
+              ? "Updated " + label
+              : "Reordered scenes");
+  return {
+    title,
+    sceneId: focus.id,
+    sceneTitle: label,
+    heading: focus.heading,
+    ...(focus.episodeId && { episodeId: focus.episodeId }),
+    excerpt,
+    kinds: /^Restored/i.test(reason)
+      ? ["restored"]
+      : reason && /episode/i.test(reason)
+        ? ["episode"]
+        : [...new Set(kinds)],
+  };
+}
+function scriptActivity(old, value, author, role, member) {
   const before = new Map(old?.scenes.map((s) => [s.id, s]));
   const after = new Set(value.scenes.map((s) => s.id));
   const changes = value.scenes.filter(
@@ -443,46 +529,39 @@ function scriptActivity(old, value, author, role) {
     changes.length > 0 ||
     JSON.stringify(metadata(old?.episodes)) !==
       JSON.stringify(metadata(value.episodes));
-  if (!changes.length && (changed || value.reason) && value.scenes.length)
-    changes.push(
-      value.scenes.find((s) => s.id === value.activeSceneId) || value.scenes[0],
-    );
   const history = [...(old?.history || [])];
   const updatedAt = new Date().toISOString();
-  for (const scene of changes.slice(-60)) {
-    const original = before.get(scene.id);
-    const deleted = !after.has(scene.id);
-    const action = deleted ? "deleted" : original ? "edited" : "added";
-    const title = value.reason || scene.title + " " + action;
-    const excerpt = deleted
-      ? undefined
-      : scene.blocks
-          .find(
-            (b) =>
-              b.content &&
-              !original?.blocks.some(
-                (o) => o.id === b.id && o.content === b.content,
-              ),
-          )
-          ?.content.slice(0, 150);
-    const last = history[0];
-    if (
-      last?.author === author &&
-      last.role === role &&
-      last.title === title &&
-      last.sceneId === scene.id &&
-      Date.now() - Date.parse(last.updatedAt) < 300000
-    )
-      history.shift();
-    history.unshift({
-      author,
-      role,
-      title,
-      excerpt,
-      sceneId: scene.id,
-      heading: scene.heading,
-      updatedAt,
-    });
+  if (changed || value.reason) {
+    const summary = describeEdit(
+      old?.scenes || [],
+      value.scenes,
+      value.activeSceneId,
+      value.reason,
+    );
+    if (summary) {
+      const last = history[0];
+      const merge =
+        last?.member === member &&
+        last.sceneId === summary.sceneId &&
+        (last.episodeId ?? null) === (summary.episodeId ?? null) &&
+        !value.reason &&
+        last.kinds?.every((k) => k === "scene" || k === "dialogue") &&
+        summary.kinds.every((k) => k === "scene" || k === "dialogue") &&
+        Date.parse(updatedAt) - Date.parse(last.updatedAt) < 300000;
+      if (merge) history.shift();
+      history.unshift({
+        ...summary,
+        author,
+        member,
+        role,
+        updatedAt,
+        ...(merge && {
+          previousId: last.previousId,
+          startedAt: last.startedAt || last.updatedAt,
+          kinds: [...new Set([...last.kinds, ...summary.kinds])],
+        }),
+      });
+    }
   }
   value.history = history.slice(0, 60);
   value.updatedAt = changed || value.reason ? updatedAt : old?.updatedAt;
@@ -1016,7 +1095,18 @@ export async function makeApp(db, config = settings(process.env)) {
     if (isScript && req.access) delete value.reason;
     const changed =
       isScript &&
-      scriptActivity(old, value, author, req.access?.role || "owner");
+      scriptActivity(
+        old,
+        value,
+        author,
+        req.access?.role || "owner",
+        req.access
+          ? createHash("sha256")
+              .update(req.access.id)
+              .digest("hex")
+              .slice(0, 16)
+          : "owner",
+      );
     if (scoped)
       value = {
         byEpisode: { ...existing.data[key]?.byEpisode, [target]: value },
@@ -1054,6 +1144,12 @@ export async function makeApp(db, config = settings(process.env)) {
           );
           if (!edit) return [];
           if (restore) edit.label = "Restored draft";
+          edit.activity = describeEdit(
+            episodeRows(old, e.id),
+            episodeRows(data, e.id),
+            e.activeSceneId,
+            restore ? "Restored draft" : undefined,
+          );
           return [edit];
         });
         staged.push({
@@ -1066,7 +1162,12 @@ export async function makeApp(db, config = settings(process.env)) {
           author,
           label,
           ...(episodeEdits && { episodeEdits }),
-          ...(data === value && { role: req.access?.role || "owner" }),
+          ...(data === value && {
+            role: req.access?.role || "owner",
+            member: value.history[0]?.member,
+            ...(!value.episodes &&
+              (changed || value.reason) && { activity: value.history[0] }),
+          }),
           scenes: data.scenes,
           ...(data.episodes && { episodes: data.episodes }),
           activeSceneId: data.activeSceneId,
@@ -1081,7 +1182,18 @@ export async function makeApp(db, config = settings(process.env)) {
           new Date().toISOString(),
           author,
         );
-        const episodeId = staged.at(-1).episodeEdits?.[0]?.id;
+        const latest = staged.at(-1);
+        if (value.history[0] && (changed || value.reason)) {
+          const item = value.history[0];
+          value.history[0] = {
+            ...item,
+            draftId: latest._id,
+            previousId: item.startedAt
+              ? item.previousId
+              : staged.at(-2)?._id || ids.at(-1),
+          };
+        }
+        const episodeId = latest.episodeEdits?.[0]?.id;
         if (changed && req.access?.role === "ad") {
           const grant = req.access.id;
           update.$set["scriptAlerts." + projectId + "." + grant] = {

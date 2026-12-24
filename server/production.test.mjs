@@ -254,3 +254,54 @@ test("storyboard follows screenplay order, preserves frame order and keeps orpha
   );
   assert.ok(groups[2].removed);
 });
+
+import {
+  groupActivities,
+  dateSection,
+  revisionEvents,
+} from "../client/src/pages/activity.js";
+
+test("activity groups adjacent saves without losing the before draft or crossing authors, restores and dates", () => {
+  const base = {
+    author: "Sam",
+    member: "a",
+    role: "ad",
+    label: "Scene 3 edited",
+    activity: { sceneId: "s", kinds: ["dialogue"] },
+  };
+  const draft = (id, minutes) => ({
+    ...base,
+    _id: id,
+    at: new Date(2026, 2, 2, 10, minutes).toISOString(),
+  });
+  const rows = [draft("d", 9), draft("c", 5), draft("b", 1), draft("a", -5)];
+  const events = revisionEvents(rows, [], { id: 42 }, "ep");
+  const grouped = groupActivities([...events, events[0]]);
+  assert.equal(grouped.length, 2);
+  assert.equal(grouped[0].draftId, "d");
+  assert.equal(grouped[0].previousId, "a");
+  assert.equal(rows.length, 4);
+  for (const edit of [
+    { member: "different" },
+    { p: { id: 5 } },
+    { episodeId: "ep2" },
+    { kinds: ["restored"] },
+  ]) {
+    assert.equal(
+      groupActivities([events[0], { ...events[1], ...edit }, events[2]]).length,
+      3,
+    );
+  }
+  const now = new Date(2026, 2, 2, 0, 1);
+  const prior = new Date(2026, 2, 1, 23, 59);
+  assert.equal(dateSection(now, now), "Today");
+  assert.equal(dateSection(prior, now), "Yesterday");
+  assert.equal(dateSection(null, now), "Earlier");
+  assert.equal(
+    groupActivities([
+      { ...events[0], updatedAt: now, startedAt: now },
+      { ...events[1], updatedAt: prior },
+    ]).length,
+    2,
+  );
+});

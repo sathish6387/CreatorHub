@@ -5,14 +5,12 @@ import {
   FiEdit3,
   FiClock,
   FiStar,
-  FiChevronRight,
   FiLayers,
-  FiPlus,
   FiTrash2,
   FiFilm,
   FiUsers,
 } from "react-icons/fi";
-import { ago, updates } from "../store";
+import { ago } from "../store";
 
 export function Feature({ p, detail, children }) {
   const path = "/projects/" + p.id;
@@ -155,70 +153,4 @@ export function Gallery({ items, all, favorites, toggle, askDelete, section }) {
     </section>
   );
 }
-export function Activity({ items, all, history, episode }) {
-  const entries = history?.length ? history : updates(items);
-  return (
-    <section className="activity">
-      <div className="heading">
-        <h2>{all ? "Update history" : "Script updates"}</h2>
-        {!all && (
-          <Link to="/updates">
-            View all <FiArrowRight />
-          </Link>
-        )}
-      </div>
-      <div className="feed">
-        {entries
-          .slice(0, all ? undefined : 3)
-          .map(
-            (
-              { p, title, heading, excerpt, updatedAt, sceneId, author, role },
-              i,
-            ) => (
-              <Link
-                key={i}
-                to={
-                  "/projects/" +
-                  p.id +
-                  "/script" +
-                  (episode ? "?episode=" + episode.id : "")
-                }
-                state={{ sceneId }}
-              >
-                <span className="event">
-                  {title.includes("deleted") ? (
-                    <FiTrash2 />
-                  ) : title.includes("added") ? (
-                    <FiPlus />
-                  ) : (
-                    <FiEdit3 />
-                  )}
-                </span>
-                <div>
-                  <b>{title}</b>
-                  {author && (
-                    <small>
-                      By {author}
-                      {role ? " · " + (role === "ad" ? "AD" : "Owner") : ""}
-                    </small>
-                  )}
-                  <small>
-                    {p.name}
-                    {heading ? " · " + heading : ""}
-                  </small>
-                  {excerpt && <small className="excerpt">{excerpt}</small>}
-                </div>
-                <time
-                  dateTime={updatedAt}
-                  title={new Date(updatedAt).toLocaleString()}
-                >
-                  {updatedAt ? ago(updatedAt) : "Earlier draft"}
-                </time>
-                <FiChevronRight />
-              </Link>
-            ),
-          )}
-      </div>
-    </section>
-  );
-}
+export { Activity } from "./Activity.jsx";

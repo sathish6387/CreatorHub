@@ -433,6 +433,21 @@ test(
       .locator(".diff ins")
       .filter({ hasText: "A train arrives." })
       .waitFor();
+    const feed = page.locator(".feed");
+    assert.equal(await feed.locator(".activity-row").count(), 1);
+    await feed.getByText("View Changes").click();
+    await feed
+      .locator(".diff ins")
+      .filter({ hasText: "A train arrives." })
+      .waitFor();
+    await feed.getByText("View Changes").click();
+    await page.getByLabel("Activity type").selectOption("restored");
+    await feed.getByText("No matching activity.").waitFor();
+    await page.getByRole("button", { name: "Clear filters" }).click();
+    await page
+      .getByLabel("Team member", { exact: true })
+      .selectOption({ index: 1 });
+    await feed.getByText("By Showrunner · Owner").waitFor();
     await page.getByLabel("Episode history").selectOption({ index: 0 });
     await page
       .locator(".diff ins")
