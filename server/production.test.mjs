@@ -1,5 +1,43 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { breakdown } from "../client/src/pages/breakdown.js";
+
+test("script breakdown links multilingual cues, credits and locations without duplicating edits", () => {
+  const empty = { characters: [], cast: [], crew: [], locations: [] };
+  const scene = {
+    id: "1",
+    heading: "EXT. நிலையம் - NIGHT",
+    blocks: [
+      { type: "character", content: "மீரா (V.O.)" },
+      {
+        type: "action",
+        content: "Cast: Priya as மீரா\nCrew: Camera - Operator - Jay",
+      },
+      { type: "dialogue", content: "வணக்கம்" },
+    ],
+  };
+  const scenes = [scene, { ...scene, id: "2" }];
+  const first = breakdown(empty, scenes);
+  assert.equal(first.characters.length, 1);
+  assert.deepEqual(first.characters[0].sceneIds, ["1", "2"]);
+  assert.equal(first.locations[0].name, "நிலையம்");
+  assert.equal(first.cast[0].name, "Priya");
+  assert.deepEqual(first.cast[0].characterIds, [first.characters[0].id]);
+  assert.ok(first.crew.some((r) => r.name === "Jay" && r.role === "Operator"));
+  assert.ok(first.crew.some((r) => r.role === "Sound recordist"));
+  assert.deepEqual(breakdown(first, scenes), first);
+  first.cast[0] = {
+    ...first.cast[0],
+    automatic: false,
+    name: "Anu",
+    phone: "123",
+  };
+  const edited = breakdown(first, [scene]);
+  assert.deepEqual(edited.cast, first.cast);
+  assert.deepEqual(edited.characters[0].sceneIds, ["1"]);
+  assert.deepEqual(first.characters[0].sceneIds, ["1", "2"]);
+  assert.deepEqual(breakdown(empty, []), empty);
+});
 import { planShots, mergeShots } from "../client/src/pages/shotPlanner.js";
 import { minorUnits, totals, expenseCSV } from "../client/src/pages/ledger.js";
 import {

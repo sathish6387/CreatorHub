@@ -1,5 +1,14 @@
 import { chromium } from "playwright-core";
+import { readFileSync, readdirSync } from "node:fs";
 import { z } from "zod";
+const fontDir = new URL("./fonts/", import.meta.url);
+const faces = readdirSync(fontDir)
+  .filter((f) => f.endsWith(".woff2"))
+  .map((file, i) => ({
+    family: "Print" + i,
+    source: readFileSync(new URL(file, fontDir), "base64"),
+  }));
+const fallback = faces.map((f) => f.family).join(",");
 const lines = z
   .array(
     z.object({
@@ -82,9 +91,10 @@ export async function exportPdf(req, res) {
     const page = await browser.newPage();
     await page.setContent(
       `<style>
+        ${faces.map(({ family, source }) => "@font-face{font-family:" + family + ";src:url(data:font/woff2;base64," + source + ") format('woff2')}").join("")}
         @page{size:letter;margin:0}
         body{margin:0;-webkit-print-color-adjust:exact}
-        section{position:relative;break-after:page;width:8.5in;height:11in;overflow:hidden;font:12pt/12pt "Courier New",monospace;white-space:pre}
+        section{position:relative;break-after:page;width:8.5in;height:11in;overflow:hidden;font:12pt/12pt "Courier New",${fallback},monospace;white-space:pre}
         section:last-child{break-after:auto}
         div{position:absolute}
         article{position:absolute;inset:1in 1in 2.2in;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:22pt;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
@@ -97,6 +107,8 @@ export async function exportPdf(req, res) {
       </style>`,
     );
     await page.evaluate(async ({ pages, cover, watermark }) => {
+      await Promise.all(Array.from(document.fonts, (face) => face.load()));
+      await document.fonts.ready;
       let logo;
       if (watermark?.type === "logo") {
         logo = new Image();
@@ -176,11 +188,14 @@ export async function exportPdf(req, res) {
         function place(text, left, top, bold) {
           const el = document.createElement("div");
           el.textContent = text;
+          if (/[^\u0000-\u024f\u2000-\u206f]/u.test(text))
+            el.style.fontSize = "10pt";
           Object.assign(el.style, {
             left: left + "in",
             top: top + "in",
             fontWeight: bold ? "bold" : "normal",
           });
+          el.style.unicodeBidi = "plaintext";
           sheet.append(el);
         }
         if (i) place(i + 1 + ".", 7.15, 0.5);
@@ -188,6 +203,19 @@ export async function exportPdf(req, res) {
           place(row.text, row.x / 10, 1 + n / 6, row.bold),
         );
       });
+      // Keep wide shaped glyphs inside the screenplay margin.
+      const fits = Array.from(
+        document.querySelectorAll("section>div"),
+        (el) => [
+          el,
+          (7.5 * 96 - el.offsetLeft) / el.getBoundingClientRect().width,
+        ],
+      );
+      for (const [el, ratio] of fits)
+        if (ratio > 0 && ratio < 1) {
+          el.style.transformOrigin = "left center";
+          el.style.transform = "scaleX(" + ratio + ")";
+        }
     }, doc);
     const buffer = await page.pdf({
       preferCSSPageSize: true,

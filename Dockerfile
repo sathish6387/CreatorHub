@@ -16,6 +16,7 @@ RUN npm ci --omit=dev --no-audit --no-fund \
  && npm cache clean --force \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=ui /app/client/dist /app/client/dist
+COPY server/fonts ./fonts
 COPY server/index.mjs server/runtime.mjs server/team.mjs server/pdf.mjs server/storyboard.mjs ./
 USER node
 EXPOSE 4000

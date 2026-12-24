@@ -251,12 +251,31 @@ test("sharing isolates projects, protects contacts and enforces role changes and
   assert.equal((await shared("projects/12/storyboard", {})).status, 403);
   assert.equal((await shared(team, invite)).status, 403);
   assert.equal((await shared("projects/11", save, "DELETE")).status, 403);
-  assert.equal((await shared("workspace/script:11", save, "PUT")).status, 200);
-  assert.equal((await shared("workspace/script:11", save, "PUT")).status, 409);
-  const drafts = await (await shared("projects/11/drafts")).json();
-  assert.equal(drafts[0].author, "Writer");
+  for (const role of ["editor", "artist", "ad"]) {
+    assert.equal((await setRole(role)).status, 200);
+    assert.equal(
+      (await shared("workspace/script:11", save, "PUT")).status,
+      403,
+    );
+    assert.equal((await shared("projects/11/drafts")).status, 403);
+    const data = (await (await shared("workspace")).json()).data;
+    assert.equal(Boolean(data["prep:11"]), role !== "artist");
+  }
+  const prepSave = {
+    ...save,
+    value: { characters: [], cast: [], crew: [], locations: [] },
+  };
+  assert.equal(
+    (await shared("workspace/prep:11", prepSave, "PUT")).status,
+    200,
+  );
   assert.deepEqual((await (await member.send("workspace")).json()).data, {});
   assert.equal((await setRole("reviewer")).status, 200);
+  assert.equal(
+    (await shared("workspace/prep:11", { ...prepSave, version: 1 }, "PUT"))
+      .status,
+    403,
+  );
   assert.equal(
     (await shared("workspace/script:11", { ...save, version: 1 }, "PUT"))
       .status,
@@ -400,21 +419,12 @@ test(
     const update = owner.waitForResponse(
       (r) => r.request().method() === "PATCH",
     );
-    await change.selectOption("editor");
+    await change.selectOption("ad");
     assert.ok((await update).ok());
     await writer.reload();
-    await writer
-      .locator(".team-header")
-      .getByText("Script", { exact: true })
-      .click();
-    await writer.getByLabel("Scene heading").fill("EXT. VALLEY - DAWN");
-    await writer.getByText("Saved", { exact: true }).waitFor();
-    await owner.goto(url + "/projects/42/script");
-    assert.equal(
-      await owner.getByLabel("Scene heading").inputValue(),
-      "EXT. VALLEY - DAWN",
-    );
-    await owner.goto(url + "/projects/42/team");
+    await writer.locator(".team-header").getByText("Pre-production").click();
+    await writer.locator(".prep").waitFor();
+    assert.equal(await writer.getByLabel("Scene heading").count(), 0);
     owner.once("dialog", (d) => d.accept());
     await owner.getByRole("button", { name: "Remove", exact: true }).click();
     await change.waitFor({ state: "detached" });
@@ -1173,7 +1183,7 @@ test(
       await button("Save").click();
       await modal.waitFor({ state: "detached" });
     };
-    await button("MIRA").click();
+    await button("Edit MIRA").click();
     assert.equal(await modal.locator("input:checked").count(), 1);
     await modal.getByLabel("Backstory").fill("Missed the last train.");
     await saveProfile();
@@ -1197,8 +1207,8 @@ test(
     await saveProfile();
     await tab("Locations");
     await prep
-      .locator(".prep-suggest button")
-      .filter({ hasText: /station/i })
+      .getByRole("button", { name: /Edit .*station/i })
+      .first()
       .click();
     await modal.getByLabel("Address").fill("Station Road");
     await saveProfile();

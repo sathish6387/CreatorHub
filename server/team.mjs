@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { rateLimit } from "express-rate-limit";
 
-const role = z.enum(["editor", "reviewer"]);
+const role = z.enum(["editor", "reviewer", "ad", "artist"]);
 const projectId = z.coerce.number().int().positive();
 const error = (res, status, message) =>
   res.status(status).json({ error: message });
@@ -31,24 +31,13 @@ export async function installTeam(api, users) {
     const access = user.team[0];
     const id = access.projectId;
     const base = "/projects/" + id;
-    const editor = access.role === "editor";
+    const planner = ["editor", "ad"].includes(access.role);
     const permitted =
-      (editor && req.method === "POST" && req.path === base + "/storyboard") ||
-      (editor && req.method === "POST" && req.path === "/pdf") ||
       (req.method === "GET" && req.path === "/workspace") ||
       (req.path === base + "/notes" &&
         ["GET", "POST", "PATCH", "DELETE"].includes(req.method)) ||
-      (editor &&
-        req.method === "GET" &&
-        (req.path === base + "/drafts" ||
-          req.path.startsWith(base + "/drafts/"))) ||
-      (editor &&
-        req.method === "PUT" &&
-        [
-          "/workspace/script:" + id,
-          "/workspace/prep:" + id,
-          "/workspace/pdf:" + id,
-        ].includes(req.path));
+      (planner && req.method === "POST" && req.path === base + "/storyboard") ||
+      (planner && req.method === "PUT" && req.path === "/workspace/prep:" + id);
     if (!permitted) return denied(res);
     req.access = access;
     req.owner = user._id;
@@ -238,7 +227,10 @@ export async function installTeam(api, users) {
       if (req.method === "DELETE") {
         if (req.access) target.actor = who;
         update = { $pull: { [field]: target } };
-      } else if (req.method === "PATCH" && req.access?.role !== "reviewer") {
+      } else if (
+        req.method === "PATCH" &&
+        (!req.access || ["ad", "editor"].includes(req.access.role))
+      ) {
         update = {
           $set: {
             [field + ".$[note].resolved"]: z.boolean().parse(req.body.resolved),
@@ -269,8 +261,8 @@ export function sharedProfile(req, owner) {
   const project = owner.data.projects.find((p) => p.id === id);
   const data = { projects: [project] };
   const screenplay = owner.data["script:" + id];
-  if (role === "editor") {
-    for (const type of ["script", "prep", "scenes", "pdf"])
+  if (["ad", "editor"].includes(role)) {
+    for (const type of ["script", "prep", "scenes"])
       data[type + ":" + id] = owner.data[type + ":" + id];
   } else if (screenplay) {
     data["script:" + id] = {

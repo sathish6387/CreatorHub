@@ -14,7 +14,8 @@ import {
 import { gsap } from "gsap";
 import { useGSAP } from "@gsap/react";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
-import { cast, loadScenes, locationOf, read } from "../store";
+import { loadScenes, read } from "../store";
+import { breakdown } from "./breakdown";
 import { access, write } from "../api";
 import ProjectImage from "../components/ProjectImage";
 import "./prep.css";
@@ -29,20 +30,20 @@ const groups = {
   characters: {
     title: "Characters",
     noun: "character",
-    hint: "Build character profiles and link them to scenes.",
+    hint: "Character cues and scene assignments appear here automatically.",
     fields: [["appearance", "Appearance", "textarea", 1000]],
     notes: "Backstory",
   },
   cast: {
     title: "Cast",
     noun: "actor",
-    hint: "Assign actors to characters and keep their contact details together.",
+    hint: "Edit an uncast role to assign an actor, or write “Cast: Sam as Mira” in an action block.",
     fields: contacts,
   },
   crew: {
     title: "Crew",
     noun: "crew member",
-    hint: "Organize the team by department and role.",
+    hint: "Open roles come from scene needs. Add credits in an action block like “Crew: Camera – Operator – Jay”.",
     fields: [
       ["department", "Department", "text", 120, true],
       ["role", "Role", "text", 120, true],
@@ -52,7 +53,7 @@ const groups = {
   locations: {
     title: "Locations",
     noun: "location",
-    hint: "Connect shooting locations with scenes, photos and scouting notes.",
+    hint: "Locations come from scene details and headings like EXT. STATION - NIGHT.",
     fields: [["address", "Address", "text", 500]],
   },
 };
@@ -99,6 +100,7 @@ function ProfileDialog({ item, group, data, scenes, save, close }) {
       return setError("This character already has a profile.");
     const row = {
       id: item.id || crypto.randomUUID(),
+      source: item.source,
       name,
       image: photo,
       notes: values.get("notes").trim(),
@@ -264,7 +266,10 @@ export default function Prep({ project }) {
           project={project}
           view={view}
           title={views[view]}
-          initial={read("prep:" + project.id, empty)}
+          initial={breakdown(
+            read("prep:" + project.id, empty),
+            loadScenes(project),
+          )}
         />
       )}
     </>
@@ -273,29 +278,14 @@ export default function Prep({ project }) {
 
 function Directory({ project }) {
   const key = "prep:" + project.id;
-  const [data, setData] = useState(() => read(key, empty));
   const [scenes] = useState(() => loadScenes(project));
+  const [data, setData] = useState(() => breakdown(read(key, empty), scenes));
   const [group, select] = useState("characters");
   const [query, search] = useState("");
   const [item, edit] = useState(null);
   const root = useRef(null);
   const config = groups[group];
   const rows = data[group];
-  const suggestions = new Map();
-  if (group === "characters" || group === "locations") {
-    const known = new Set(rows.map((r) => normalize(r.name)));
-    for (const scene of scenes) {
-      for (const raw of group === "characters"
-        ? cast(scene)
-        : [locationOf(scene)]) {
-        const name = normalize(raw);
-        if (!name || known.has(name) || name.length > 120) continue;
-        if (!suggestions.has(name))
-          suggestions.set(name, { name: raw.trim(), sceneIds: [] });
-        suggestions.get(name).sceneIds.push(scene.id);
-      }
-    }
-  }
   function related(row) {
     if (group === "cast")
       return data.characters
@@ -338,8 +328,11 @@ function Directory({ project }) {
         ...day,
         people: day.people.filter((id) => id !== item.id),
       }));
-    await write(key, next);
-    setData(next);
+    if (!row && item.source)
+      next.dismissed = [...(data.dismissed || []), item.source];
+    const updated = breakdown(next, scenes);
+    await write(key, updated);
+    setData(updated);
     search("");
   }
   useGSAP(
@@ -395,17 +388,6 @@ function Directory({ project }) {
           </button>
         ))}
       </div>
-      {!!suggestions.size && (
-        <div className="prep-suggest">
-          <strong>From the script</strong>
-          {[...suggestions.values()].map((s) => (
-            <button key={s.name} onClick={() => edit(s)}>
-              <FiPlus />
-              {s.name}
-            </button>
-          ))}
-        </div>
-      )}
       {!!rows.length && (
         <label className="prep-search">
           <FiSearch />

@@ -14,6 +14,7 @@ const files = [
   "client/dist",
   "server/index.mjs",
   "server/pdf.mjs",
+  "server/fonts",
   "server/storyboard.mjs",
   "server/team.mjs",
   "server/runtime.mjs",

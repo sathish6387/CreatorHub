@@ -29,7 +29,9 @@ PDF export needs Microsoft Edge installed on the API host. Set PDF_BROWSER=chrom
 
 ## Pre-production
 
-Choose Pre-production (Prep on small screens) and select a project. Characters and Locations suggest names from the screenplay and scene plans. Select a suggestion to review matching scenes before saving. You can also add a profile manually. Expand a saved profile to open a linked scene, or edit it to update the links. The links follow scene IDs when you reorder scenes.
+Choose Pre-production and select a project. Character cues, scene assignments and location headings populate the directory automatically. Each unassigned character gets a casting slot. The crew list includes open positions based on scene needs. To supply actual names, add action lines such as `Cast: Priya as Mira`, `Director: Alex` or `Crew: Camera - Operator - Jay`. You can edit profiles and add contacts manually. Edited profiles and scheduled people are retained when the script changes.
+
+PDF exports bundle Noto fonts for Tamil, Telugu, Kannada, Malayalam, Devanagari, Bengali, Gujarati, Gurmukhi, Odia, Sinhala, Thai, Hebrew, Arabic, Latin, Greek and Cyrillic. Fontsource distributes these fonts under the licenses in server/fonts.
 
 Use Cast to assign actors to one or more character profiles. Crew records include department, role and contact details. Each profile accepts one optional photo. Photos count toward the workspace storage limit. Removing a character removes its cast assignments and keeps the actor records. Pre-production edits leave the screenplay unchanged. Restoring a screenplay draft keeps the current directory. Deleting a project removes its directory.
 
@@ -64,8 +66,8 @@ Open **Team & feedback** on a project, or choose the people icon in the header a
 Recipients can accept or decline in **Team** or directly on the dashboard. The bell counts pending invitations. New invitations open a panel beneath the greeting. Hiding the panel keeps invitations pending. The dashboard checks on entry, on returning to the tab and every 15 seconds while visible. Notifications stay inside CreatorHub.
 
 - Owners manage invitations, change roles, remove members, delete projects and moderate feedback.
-- Editors can write and restore screenplays, manage scenes, view full draft history, access production contacts and update production plans.
-- Reviewers can read the current screenplay and add feedback. They cannot open drafts, scene planning notes or the production directory.
+- Only owners can edit or restore scripts. Editors and Assistant Directors (ADs) can manage production plans and contacts.
+- Reviewers and Artists can read the current screenplay and add feedback. They cannot open drafts, scene planning notes or the production directory.
 
 Use the scene selector in Feedback to post a scene note or choose the whole project. Members can delete their own notes. Owners and editors can resolve or reopen notes. Refresh lists for updates. Each project supports up to 200 notes. An owner can have up to 500 pending and accepted memberships across projects.
 

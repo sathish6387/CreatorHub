@@ -188,7 +188,15 @@ export default function Invitations() {
               <h3>{invite.project}</h3>
               <p>
                 {invite.owner} invited you to join as{" "}
-                {invite.role === "editor" ? "an editor" : "a reviewer"}.
+                {
+                  {
+                    editor: "an editor",
+                    reviewer: "a reviewer",
+                    ad: "an AD (Assistant Director)",
+                    artist: "an artist",
+                  }[invite.role]
+                }
+                .
               </p>
             </div>
             <div className="invite-actions">

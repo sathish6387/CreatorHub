@@ -11,7 +11,7 @@ import {
   FiTrash2,
   FiX,
 } from "react-icons/fi";
-import { write } from "../api";
+import { access, write } from "../api";
 import { loadScenes, record, script } from "../store";
 import ProjectImage from "../components/ProjectImage";
 import Storyboard from "./Storyboard";
@@ -444,7 +444,9 @@ export default function Production({ project, view, title, initial }) {
     shots: "Plan camera setups and mark each shot as you finish.",
     schedule: "Pick a date to assign scenes, cast and crew.",
 
-    progress: "Track shooting progress and update scene status.",
+    progress: access()
+      ? "Track shooting progress. Only the owner can change scene status."
+      : "Track shooting progress and update scene status.",
   };
   return (
     <section className="prep production">
@@ -495,7 +497,7 @@ export default function Production({ project, view, title, initial }) {
             )}
           </button>
         )}
-        {view === "progress" && (
+        {view === "progress" && !access() && (
           <Link className="glass" to={"/projects/" + project.id + "/scenes"}>
             Manage scenes
           </Link>
@@ -794,7 +796,7 @@ export default function Production({ project, view, title, initial }) {
                   <select
                     aria-label={s.title + " status"}
                     value={s.status || "Planned"}
-                    disabled={busy}
+                    disabled={busy || !!access()}
                     onChange={(e) => status(s, e.target.value)}
                   >
                     {["Planned", "Ready to Shoot", "Shot", "Completed"].map(

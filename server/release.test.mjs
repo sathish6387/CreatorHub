@@ -125,11 +125,13 @@ test("production startup, routing, session, PDF and readiness", async (t) => {
   assert.match(workspace.headers["cache-control"], /no-store/);
   const pdf = await send(
     "/api/pdf",
-    { pages: [[{ x: 10, text: "Production check" }]] },
+    { pages: [[{ x: 10, text: "Production check · காற்று வீசும் சத்தம் · नमस्ते" }]] },
     headers,
   );
   assert.equal(pdf.status, 200);
   assert.match(pdf.text, /^%PDF-/);
+  assert.match(pdf.text, /NotoSansTamil/);
+  assert.match(pdf.text, /NotoSansDevanagari/);
   app.locals.draining = true;
   assert.equal((await send("/readyz")).status, 503);
   assert.equal((await send("/healthz")).status, 200);

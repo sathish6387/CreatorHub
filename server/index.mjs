@@ -91,6 +91,8 @@ const project = z.object({
 const profileName = text.trim().min(1).max(120);
 const profileFields = {
   id,
+  source: text.max(500).optional(),
+  automatic: z.boolean().optional(),
   name: profileName,
   notes: text.max(4000).optional(),
   image: jpeg.optional(),
@@ -103,6 +105,7 @@ const contact = {
 };
 const prep = z
   .object({
+    dismissed: z.array(text.max(500)).optional(),
     shots: z
       .array(
         z.object({
@@ -142,7 +145,14 @@ const prep = z
     locations: z.array(z.object({ ...linked, address: text.max(500) })),
   })
   .refine((data) => {
-    const ids = Object.values(data)
+    const ids = [
+      data.characters,
+      data.locations,
+      data.cast,
+      data.crew,
+      data.shots || [],
+      data.days || [],
+    ]
       .flat()
       .map((row) => row.id);
     const names = data.characters.map((row) => row.name.toUpperCase());

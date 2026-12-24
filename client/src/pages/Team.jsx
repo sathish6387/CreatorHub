@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, lazy, Suspense } from "react";
-import { Link, Routes, Route, useLocation } from "react-router-dom";
+import { useEffect, useState, lazy, Suspense } from "react";
+import { Link, useLocation } from "react-router-dom";
 import {
   FiArrowLeft,
   FiArrowUpRight,
@@ -8,10 +8,13 @@ import {
 } from "react-icons/fi";
 import { access, request } from "../api";
 import { projects, findProject, loadScenes } from "../store";
-import ScriptEditorV2 from "./ScriptEditorV2";
-import ScenesManagement from "./ScenesManagement";
-import Revisions from "./Revisions";
 import "./team.css";
+const roleLabel = {
+  ad: "AD (Assistant Director)",
+  artist: "Artist",
+  editor: "Editor",
+  reviewer: "Reviewer",
+};
 
 const Prep = lazy(() => import("./Prep"));
 
@@ -89,7 +92,7 @@ function Inbox() {
           <div>
             <strong>{g.project}</strong>
             <p>
-              {g.owner} · {g.role} {g.accepted ? "" : "· Invitation"}
+              {g.owner} · {roleLabel[g.role]} {g.accepted ? "" : "· Invitation"}
             </p>
           </div>
           {g.accepted ? (
@@ -148,6 +151,8 @@ function Roles() {
   return (
     <>
       <option value="reviewer">Reviewer</option>
+      <option value="ad">AD (Assistant Director)</option>
+      <option value="artist">Artist</option>
       <option value="editor">Editor</option>
     </>
   );
@@ -169,8 +174,8 @@ function Members({ project }) {
         {retry}
       </div>
       <p>
-        Reviewers can read the script and leave notes. Editors can also change
-        the script, restore drafts and manage production plans, including
+        Only the owner can edit or restore the script. Everyone can read and
+        leave notes. ADs and Editors can also manage pre-production, including
         contact details.
       </p>
       <form onSubmit={invite}>
@@ -310,7 +315,7 @@ function Notes({ project, role = "owner" }) {
               {n.resolved ? "Resolved" : "Open"}
             </p>
             <div>{n.body}</div>
-            {role !== "reviewer" && (
+            {["owner", "ad", "editor"].includes(role) && (
               <button
                 disabled={busy}
                 onClick={() =>
@@ -342,69 +347,43 @@ function Shared() {
   const project = findProject(projectId);
   const base = "/projects/" + projectId;
   const { pathname } = useLocation();
-  const editor = useRef(null);
-  const editing = role === "editor" && pathname === base + "/script";
-  const links =
-    role === "editor"
-      ? [
-          ["Feedback", ""],
-          ["Script", "/script"],
-          ["Scenes", "/scenes"],
-          ["Pre-production", "/prep"],
-          ["Updates", "/updates"],
-        ]
-      : [];
-  async function exit(e) {
-    e.preventDefault();
-    if (!editor.current || (await editor.current.flush()))
-      window.location.assign("/team");
-  }
+  const planner = ["ad", "editor"].includes(role);
+  const links = planner
+    ? [
+        ["Script & feedback", ""],
+        ["Pre-production", "/prep"],
+      ]
+    : [];
   const overview = (
     <section className="team-page">
       <h1>{project.name}</h1>
       <p>
-        Shared by {owner} · {role}
+        Shared by {owner} · {roleLabel[role]} · Read-only script
       </p>
       <div className="team-columns">
-        {role === "editor" ? (
-          <div>
-            <h2>Project workspace</h2>
-            <p>
-              Edits save to the shared project. Reload to see the latest saved
-              version before editing.
-            </p>
-            {links.slice(1).map(([name, path]) => (
-              <Link key={path} className="team-row" to={base + path}>
-                {name}
-                <FiArrowUpRight />
-              </Link>
-            ))}
-          </div>
-        ) : (
-          <div className="team-reader">
-            <h2>Screenplay</h2>
-            {loadScenes(project).map((s) => (
-              <article key={s.id}>
-                <h3>
-                  {s.title} · {s.heading || "Untitled scene"}
-                </h3>
-                {s.blocks.map((b) => (
-                  <p key={b.id} className={b.type}>
-                    {b.content}
-                  </p>
-                ))}
-              </article>
-            ))}
-          </div>
-        )}
+        <div className="team-reader">
+          <h2>Screenplay</h2>
+          {loadScenes(project).map((s) => (
+            <article key={s.id}>
+              <h3>
+                {s.title} · {s.heading || "Untitled scene"}
+              </h3>
+              {s.blocks.map((b) => (
+                <p key={b.id} className={b.type}>
+                  {b.content}
+                </p>
+              ))}
+            </article>
+          ))}
+        </div>
         <Notes project={project} role={role} />
       </div>
     </section>
   );
   return (
-    <div className={editing ? "workspace writing" : "workspace"}>
+    <div className="workspace">
       <header className="hub-header team-header">
-        <a href="/team" onClick={exit}>
+        <a href="/team">
           <FiArrowLeft />
           Team
         </a>
@@ -423,44 +402,19 @@ function Shared() {
             </Link>
           ))}
         </div>
-        <span>{role}</span>
+        <span>{roleLabel[role]}</span>
       </header>
-      {editing ? (
-        <Routes>
-          <Route
-            path="/projects/:id/script"
-            element={<ScriptEditorV2 ref={editor} shared />}
-          />
-        </Routes>
-      ) : (
-        <main className="shell">
-          <div className="content">
-            {role === "editor" && pathname.startsWith(base + "/") ? (
-              <Routes>
-                <Route
-                  path="/projects/:id/scenes"
-                  element={<ScenesManagement />}
-                />
-                <Route
-                  path="/projects/:id/prep"
-                  element={
-                    <Suspense fallback={<p>Loading…</p>}>
-                      <Prep project={project} />
-                    </Suspense>
-                  }
-                />
-                <Route
-                  path="/projects/:id/updates"
-                  element={<Revisions project={project} />}
-                />
-                <Route path="*" element={overview} />
-              </Routes>
-            ) : (
-              overview
-            )}
-          </div>
-        </main>
-      )}
+      <main className="shell">
+        <div className="content">
+          {planner && pathname === base + "/prep" ? (
+            <Suspense fallback={<p>Loading…</p>}>
+              <Prep project={project} />
+            </Suspense>
+          ) : (
+            overview
+          )}
+        </div>
+      </main>
     </div>
   );
 }
