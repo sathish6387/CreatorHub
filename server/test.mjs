@@ -257,7 +257,10 @@ test("sharing isolates projects, protects contacts and enforces role changes and
       (await shared("workspace/script:11", save, "PUT")).status,
       role === "ad" ? 200 : 403,
     );
-    assert.equal((await shared("projects/11/drafts")).status, 403);
+    assert.equal(
+      (await shared("projects/11/drafts")).status,
+      role === "ad" ? 200 : 403,
+    );
     const data = (await (await shared("workspace")).json()).data;
     assert.equal(Boolean(data["prep:11"]), role !== "artist");
   }
@@ -304,6 +307,19 @@ test("sharing isolates projects, protects contacts and enforces role changes and
   );
   assert.equal(ownSave.status, 200);
   assert.deepEqual(await alerts(), []);
+  const adAlert = async () =>
+    (await (await member.send("team")).json())[0].scriptAlert;
+  const ownerNotice = await adAlert();
+  assert.equal(ownerNotice.author, "Owner");
+  const draftPath = "projects/11/drafts/" + ownerNotice.draft;
+  assert.equal(
+    (await (await shared(draftPath)).json()).scenes[0].heading,
+    "Owner edit",
+  );
+  assert.equal((await shared("projects/12/drafts")).status, 403);
+  await other.send(accept + "/script-alert", ownerNotice, "PATCH");
+  await member.send(accept + "/script-alert", { draft: notice.draft }, "PATCH");
+  assert.deepEqual(await adAlert(), ownerNotice);
   const activity = await (
     await owner.send("projects/11/drafts?activity=1")
   ).json();
@@ -322,6 +338,8 @@ test("sharing isolates projects, protects contacts and enforces role changes and
   );
   assert.deepEqual((await (await member.send("workspace")).json()).data, {});
   assert.equal((await setRole("reviewer")).status, 200);
+  assert.equal(await adAlert(), undefined);
+  assert.equal((await shared(draftPath)).status, 403);
   assert.equal(
     (await shared("workspace/prep:11", { ...prepSave, version: 1 }, "PUT"))
       .status,
@@ -500,6 +518,42 @@ test(
       await owner.getByLabel("Scene heading").inputValue(),
       "EXT. VALLEY - DAWN",
     );
+    await writer.goto(url);
+    await owner.getByLabel("Scene heading").fill("EXT. VALLEY - NIGHT");
+    await owner.getByText("Saved", { exact: true }).waitFor();
+    await writer.evaluate(() => window.dispatchEvent(new Event("focus")));
+    const ownerEdit = writer.getByRole("region", {
+      name: "Script notifications",
+    });
+    await ownerEdit.getByText(/director .*edited the script/i).waitFor();
+    await ownerEdit.getByRole("button", { name: "View changes" }).click();
+    await writer
+      .locator(".versions")
+      .getByText(/Saved by director/)
+      .waitFor();
+    await writer.locator(".diff ins").filter({ hasText: "NIGHT" }).waitFor();
+    await writer
+      .locator(".feed")
+      .getByText("By director · Owner")
+      .first()
+      .waitFor();
+    assert.equal(
+      await writer.getByRole("button", { name: /Restore draft/ }).count(),
+      0,
+    );
+    assert.equal(
+      (await (await writer.request.get(url + "/api/team")).json())[0]
+        .scriptAlert,
+      undefined,
+    );
+    await writer.getByRole("link", { name: "Edit script" }).click();
+    await writer.getByLabel("Scene heading").waitFor();
+    await writer.getByLabel("Back to project").click();
+    await writer.getByRole("link", { name: "Script updates" }).click();
+    await writer
+      .locator(".versions")
+      .getByText(/Saved by director/)
+      .waitFor();
     await owner.goto(url + "/projects/42/team");
     owner.once("dialog", (d) => d.accept());
     await owner.getByRole("button", { name: "Remove", exact: true }).click();

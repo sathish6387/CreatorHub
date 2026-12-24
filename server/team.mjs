@@ -35,6 +35,10 @@ export async function installTeam(api, users) {
     const permitted =
       (req.method === "GET" && req.path === "/workspace") ||
       (access.role === "ad" &&
+        req.method === "GET" &&
+        (req.path === base + "/drafts" ||
+          req.path.startsWith(base + "/drafts/"))) ||
+      (access.role === "ad" &&
         req.method === "PUT" &&
         req.path === "/workspace/script:" + id) ||
       (req.path === base + "/notes" &&
@@ -79,6 +83,10 @@ export async function installTeam(api, users) {
             id: grant.id,
             accepted: grant.accepted,
             role: grant.role,
+            scriptAlert:
+              grant.accepted && grant.role === "ad"
+                ? grant.scriptAlert
+                : undefined,
             project: project.name,
             owner: owner.name,
             projectId: project.id,
@@ -86,6 +94,23 @@ export async function installTeam(api, users) {
       }
     }
     res.json(result);
+  });
+  api.patch("/team/:id/script-alert", async (req, res) => {
+    const match = {
+      id: z.uuid().parse(req.params.id),
+      member: String(req.actor),
+      accepted: true,
+      role: "ad",
+      "scriptAlert.draft": z
+        .string()
+        .regex(/^[a-f0-9]{32}$/)
+        .parse(req.body.draft),
+    };
+    await users.updateOne(
+      { team: { $elemMatch: match } },
+      { $unset: { "team.$.scriptAlert": "" } },
+    );
+    res.json({ ok: true });
   });
   api.patch("/team/:id", async (req, res) => {
     const id = z.uuid().parse(req.params.id);
@@ -179,7 +204,10 @@ export async function installTeam(api, users) {
       { _id: req.owner, team: { $elemMatch: match } },
       value === "remove"
         ? { $pull: { team: match } }
-        : { $set: { "team.$.role": value } },
+        : {
+            $set: { "team.$.role": value },
+            ...(value !== "ad" && { $unset: { "team.$.scriptAlert": "" } }),
+          },
     );
     if (!result.matchedCount) return denied(res);
     res.json({ ok: true });

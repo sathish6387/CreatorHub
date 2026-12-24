@@ -76,7 +76,7 @@ function Compare({ a, b }) {
     </div>
   );
 }
-export default function Revisions({ project }) {
+export default function Revisions({ project, shared = false }) {
   const path = "projects/" + project.id + "/drafts";
   const [entries, setEntries] = useState([]),
     [history, setHistory] = useState([]),
@@ -206,13 +206,15 @@ export default function Revisions({ project }) {
                     </article>
                   ))}
                 </details>
-                <button
-                  className="gold"
-                  disabled={busy || pair[0] === entries[0]._id}
-                  onClick={restore}
-                >
-                  Restore draft {drafts[0].number}
-                </button>
+                {!shared && (
+                  <button
+                    className="gold"
+                    disabled={busy || pair[0] === entries[0]._id}
+                    onClick={restore}
+                  >
+                    Restore draft {drafts[0].number}
+                  </button>
+                )}
                 {entries.length > 1 ? (
                   <Compare a={drafts[0]} b={drafts[1]} />
                 ) : (

@@ -18,6 +18,7 @@ const roleLabel = {
 };
 
 const Prep = lazy(() => import("./Prep"));
+const Revisions = lazy(() => import("./Revisions"));
 
 function useRows(path) {
   const [rows, setRows] = useState(null);
@@ -364,7 +365,12 @@ function Shared() {
   const links = planner
     ? [
         ["Script & feedback", ""],
-        ...(canWrite ? [["Edit script", "/script"]] : []),
+        ...(canWrite
+          ? [
+              ["Edit script", "/script"],
+              ["Script updates", "/updates"],
+            ]
+          : []),
         ["Pre-production", "/prep"],
       ]
     : [];
@@ -421,7 +427,11 @@ function Shared() {
       </header>
       <main className="shell">
         <div className="content">
-          {planner && pathname === base + "/prep" ? (
+          {canWrite && pathname === base + "/updates" ? (
+            <Suspense fallback={<p>Loading drafts…</p>}>
+              <Revisions project={project} shared />
+            </Suspense>
+          ) : planner && pathname === base + "/prep" ? (
             <Suspense fallback={<p>Loading…</p>}>
               <Prep project={project} />
             </Suspense>

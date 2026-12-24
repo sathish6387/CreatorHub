@@ -42,6 +42,17 @@ export default function Invitations() {
       ]);
       if (ticket !== sequence.current.ticket) return;
       const next = [
+        ...rows
+          .filter((g) => g.scriptAlert)
+          .map((g) => ({
+            ...g.scriptAlert,
+            project: g.project,
+            projectId: g.projectId,
+            grant: g.id,
+            id: "owner-edit-" + g.id,
+            owner: g.scriptAlert.author,
+            shared: true,
+          })),
         ...alerts.map((a) => ({
           ...a,
           id: "edit-" + a.grant,
@@ -117,11 +128,18 @@ export default function Invitations() {
     try {
       if (invite.draft) {
         const { projectId, grant, draft } = invite;
-        await request("script-alerts", "PATCH", { projectId, grant, draft });
+        if (invite.shared)
+          await request("team/" + grant + "/script-alert", "PATCH", { draft });
+        else
+          await request("script-alerts", "PATCH", { projectId, grant, draft });
         if (action === "view") {
-          // Reload the workspace so the owner's next edit starts from the AD's save.
+          // Load the correct workspace and the exact revision in the notification.
           window.location.assign(
-            "/projects/" + projectId + "/updates?draft=" + draft,
+            (invite.shared ? "/shared/" + grant : "") +
+              "/projects/" +
+              projectId +
+              "/updates?draft=" +
+              draft,
           );
           return;
         }
@@ -217,7 +235,8 @@ export default function Invitations() {
               <h3>{invite.project}</h3>
               {invite.draft ? (
                 <p>
-                  <strong>{invite.author}</strong> (AD) edited the script ·{" "}
+                  <strong>{invite.author}</strong> (
+                  {invite.shared ? "Owner" : "AD"}) edited the script ·{" "}
                   <time
                     dateTime={invite.at}
                     title={new Date(invite.at).toLocaleString()}

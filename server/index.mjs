@@ -630,7 +630,7 @@ export async function makeApp(db, config = settings(process.env)) {
       value = validate(key, req.body.value);
     const match = { _id: req.owner, version, ...req.permission };
     const existing = await users.findOne(match, {
-      projection: { data: 1, name: 1, versions: 1 },
+      projection: { data: 1, name: 1, versions: 1, "team.id": 1 },
     });
     if (!existing)
       return fail(
@@ -678,6 +678,7 @@ export async function makeApp(db, config = settings(process.env)) {
       return fail(res, 413, "Workspace storage limit reached.");
     const update = { $set: { ["data." + key]: value }, $inc: { version: 1 } };
     const staged = [];
+    const options = {};
     if (isScript) {
       const projectId = Number(key.split(":")[1]);
       const ids = existing.versions?.[projectId] || [];
@@ -713,6 +714,16 @@ export async function makeApp(db, config = settings(process.env)) {
             at: value.updatedAt,
             draft: staged.at(-1)._id,
           };
+        } else if (changed && !req.access && existing.team?.length) {
+          // Store each AD's unread draft on their own grant in the same write.
+          options.arrayFilters = [
+            { "ad.projectId": projectId, "ad.role": "ad", "ad.accepted": true },
+          ];
+          update.$set["team.$[ad].scriptAlert"] = {
+            author,
+            at: value.updatedAt,
+            draft: staged.at(-1)._id,
+          };
         }
       }
       if (staged.length) {
@@ -723,7 +734,7 @@ export async function makeApp(db, config = settings(process.env)) {
         };
       }
     }
-    const result = await users.updateOne(match, update);
+    const result = await users.updateOne(match, update, options);
     if (!result.matchedCount && staged.length)
       await drafts.deleteMany({ _id: { $in: staged.map((d) => d._id) } });
     if (!result.matchedCount)
