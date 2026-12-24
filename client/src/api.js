@@ -50,6 +50,30 @@ export async function restore() {
     throw error;
   }
 }
+// Serialize refreshes with writes. Never advance the version until the editor
+// has checked its unsaved changes against this exact workspace snapshot.
+export function refreshForEdit(prepare) {
+  const workspace = current;
+  const task = queue.then(async () => {
+    const latest = await request("workspace");
+    if (
+      !workspace ||
+      current !== workspace ||
+      workspace.user.id !== latest.user.id ||
+      workspace.access?.projectId !== latest.access?.projectId ||
+      (workspace.access && latest.access?.role !== "ad")
+    ) {
+      throw new Error(
+        "Editing access changed. Keep a copy of your draft before signing in again.",
+      );
+    }
+    if (!prepare(latest.data)) return false;
+    Object.assign(workspace, latest);
+    return true;
+  });
+  queue = task.catch(() => {});
+  return task;
+}
 export function legacy() {
   const data = {};
   try {

@@ -161,13 +161,13 @@ export function newScene() {
     blocks: [{ id: crypto.randomUUID(), type: "action", content: "" }],
   };
 }
-export function loadScenes(project) {
-  const data = script(project.id);
+export function loadScenes(project, source = read) {
+  const data = source(scriptKey(project.id), {});
   if (project.type === "Web Series") {
     if (data.episodes) return data.scenes;
     if (
       !data.scenes &&
-      !read("scenes:" + project.id, []).length &&
+      !source("scenes:" + project.id, []).length &&
       project.id !== 4
     )
       return [];
@@ -175,7 +175,7 @@ export function loadScenes(project) {
   const base =
     data.scenes || (project.id <= 2 ? starterScenes : initialScenes(project));
   if (data.unified) return renumber(base);
-  const plans = read("creatorhub:scenes:" + project.id, []);
+  const plans = source("creatorhub:scenes:" + project.id, []);
   const merged = base.map((s) => {
     const plan = plans.find((p) => p.id === s.id);
     if (!plan) return s;
@@ -235,8 +235,8 @@ export function episodesOf(project) {
       ]
     : [];
 }
-export function episodeScenes(project, episode) {
-  const rows = loadScenes(project);
+export function episodeScenes(project, episode, source) {
+  const rows = loadScenes(project, source);
   return episode
     ? renumber(rows.filter((s) => (s.episodeId || "original") === episode.id))
     : rows;

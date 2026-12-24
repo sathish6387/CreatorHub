@@ -322,3 +322,46 @@ test("activity groups adjacent saves without losing the before draft or crossing
     2,
   );
 });
+
+import { mergeScript } from "../client/src/mergeScript.js";
+test("save recovery merges independent edits and rechecks stale conflict choices", () => {
+  const scene = {
+    id: "one",
+    title: "Scene 1",
+    heading: "Hall",
+    blocks: [
+      { id: "a", type: "action", content: "Open" },
+      { id: "b", type: "dialogue", content: "Hi" },
+    ],
+  };
+  const base = [scene];
+  const edit = (id, content) => [
+    {
+      ...scene,
+      blocks: scene.blocks.map((b) => (b.id === id ? { ...b, content } : b)),
+    },
+  ];
+  const local = edit("a", "Walk");
+  const remote = edit("b", "வணக்கம்");
+  const merged = mergeScript(base, local, remote);
+  assert.deepEqual(merged.conflicts, []);
+  assert.deepEqual(
+    merged.scenes[0].blocks.map((b) => b.content),
+    ["Walk", "வணக்கம்"],
+  );
+  const theirs = edit("a", "Run");
+  const conflicts = mergeScript(base, local, theirs).conflicts;
+  assert.equal(conflicts.length, 1);
+  const decisions = [{ ...conflicts[0], choice: "saved" }];
+  assert.deepEqual(mergeScript(base, local, theirs, decisions).scenes, theirs);
+  assert.equal(
+    mergeScript(base, local, edit("a", "Stop"), decisions).conflicts.length,
+    1,
+  );
+  assert.equal(
+    mergeScript(base, local, [{ ...scene, blocks: scene.blocks.slice(1) }])
+      .conflicts.length,
+    1,
+  );
+  assert.deepEqual(mergeScript(base, local, local).conflicts, []);
+});

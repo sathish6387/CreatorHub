@@ -311,9 +311,10 @@ test(
           : process.env.PDF_BROWSER || "msedge",
     });
     t.after(() => browser.close());
-    const page = await browser.newPage({
+    const context = await browser.newContext({
       viewport: { width: 1220, height: 850 },
     });
+    const page = await context.newPage();
     page.setDefaultTimeout(6500);
     page.on("pageerror", (e) => console.error(e.message));
     await page.request.post(url + "/api/auth/register", {
@@ -569,6 +570,57 @@ test(
       .getByText("Only the finale changes.", { exact: true })
       .waitFor();
     await reader.getByText("No notes here yet.").waitFor();
+
+    // Simulate two open tabs, including overlapping edits after a successful retry.
+    await page.goto(page.url().split("/team")[0]);
+    await open("Pilot");
+    const secondTab = await context.newPage();
+    secondTab.setDefaultTimeout(9000);
+    await secondTab.goto(page.url());
+    const title = secondTab.getByLabel("Scene title", { exact: true });
+    await title.waitFor();
+    const savedIn = (tab) => tab.getByText("Saved", { exact: true }).waitFor();
+    await action.fill("Owner edit");
+    await savedIn(page);
+    await title.fill("சந்திப்பு");
+    await savedIn(secondTab);
+    const secondAction = secondTab.getByLabel("action", { exact: true });
+    assert.equal(await secondAction.inputValue(), "Owner edit");
+    await action.fill("New owner edit");
+    await savedIn(page);
+    assert.equal(await titleInput.inputValue(), "சந்திப்பு");
+    await secondAction.fill("My alternate line");
+    await secondTab.getByText("Save selected changes").waitFor();
+    assert.equal(await secondAction.inputValue(), "My alternate line");
+    await secondTab
+      .locator(".save-review")
+      .getByText("New owner edit", { exact: true })
+      .waitFor();
+    await secondTab.getByLabel(/My edit/).check();
+    await secondTab.getByText("Save selected changes").click();
+    await savedIn(secondTab);
+    await page.reload();
+    assert.equal(await action.inputValue(), "My alternate line");
+    assert.equal(await titleInput.inputValue(), "சந்திப்பு");
+    // Another episode advancing the shared workspace version must not
+    // block this editor or replace either episode's screenplay.
+    await secondTab.getByLabel("Switch episode").selectOption({ index: 0 });
+    await secondTab
+      .getByText("Episode 7 · Finale", { exact: true })
+      .first()
+      .waitFor({ state: "attached" });
+    await title.fill("Final scene");
+    await savedIn(secondTab);
+    await action.fill("Pilot after another episode changed");
+    await savedIn(page);
+    await page.reload();
+    assert.equal(
+      await action.inputValue(),
+      "Pilot after another episode changed",
+    );
+    await secondTab.reload();
+    assert.equal(await title.inputValue(), "Final scene");
+    await secondTab.close();
   },
 );
 

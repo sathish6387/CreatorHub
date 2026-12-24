@@ -6,6 +6,8 @@ import {
   cast,
   newScene,
 } from "../store";
+import { refreshForEdit, getData } from "../api";
+import { mergeScript, same } from "../mergeScript";
 import { paginate } from "./pagination";
 import ScriptExport from "./ScriptExport";
 import { createPortal } from "react-dom";
@@ -65,6 +67,21 @@ const wordsIn = (scenes) =>
     return total + (text ? text.split(/\s+/).length : 0);
   }, 0);
 
+function describeConflict(value) {
+  if (value == null) return "Removed";
+  if (Array.isArray(value)) return value.map(describeConflict).join("\n");
+  if (typeof value === "object")
+    return [
+      value.title,
+      value.sceneTitle,
+      value.heading,
+      value.content,
+      ...(value.blocks || []).map((b) => b.content),
+    ]
+      .filter(Boolean)
+      .join("\n");
+  return String(value) || "(empty)";
+}
 function ScriptEditorV2({ ref, shared = false, episode }) {
   const navigate = useNavigate();
   const { id } = useParams();
@@ -87,22 +104,96 @@ function ScriptEditorV2({ ref, shared = false, episode }) {
     scenes.find((scene) => scene.id === activeSceneId) || scenes[0];
   const wordCount = useMemo(() => wordsIn(scenes), [scenes]);
 
+  const undoStack = useRef([]),
+    redoStack = useRef([]),
+    lastEdit = useRef({});
   const revision = useRef(0);
   const pending = useRef(Promise.resolve());
   const [error, setError] = useState("");
+  const [conflicts, review] = useState([]);
   const save = useCallback(
-    (nextScenes = scenes, nextId = activeSceneId) => {
-      const snapshot = revision.current;
+    (nextScenes = scenes, nextId = activeSceneId, choices = []) => {
+      let snapshot = revision.current;
       setSaveState("saving");
       const task = pending.current.then(async () => {
         try {
-          await record(id, nextScenes, nextId, undefined, episode);
+          for (let attempt = 0; ; attempt++) {
+            if (snapshot !== revision.current) return false;
+            try {
+              await record(id, nextScenes, nextId, undefined, episode);
+              break;
+            } catch (err) {
+              if (err.status !== 409) throw err;
+              if (attempt >= 3)
+                throw new Error(
+                  "The project is changing quickly. Your edits are still here. Try Save again.",
+                  { cause: err },
+                );
+              const prepared = await refreshForEdit((data) => {
+                if (snapshot !== revision.current) return false;
+                const read = (key, fallback) =>
+                  data[key.replace("creatorhub:", "")] ?? fallback;
+                const remoteProject = data.projects?.find(
+                  (p) => p.id === project.id,
+                );
+                const remoteScript = data["script:" + id];
+                if (
+                  (getData("projects", []).some((p) => p.id === project.id) &&
+                    !remoteProject) ||
+                  (remoteProject && remoteProject.type !== project.type) ||
+                  (script(id).scenes && !remoteScript?.scenes) ||
+                  (episode &&
+                    remoteScript?.episodes &&
+                    !remoteScript.episodes.some((e) => e.id === episode.id))
+                ) {
+                  throw new Error(
+                    "This project or episode is no longer available. Download your draft before leaving.",
+                  );
+                }
+                const base = episodeScenes(project, episode);
+                const remote = episodeScenes(
+                  remoteProject || project,
+                  episode,
+                  read,
+                );
+                if (!remote.length)
+                  throw new Error(
+                    "This script is no longer available. Download your draft before leaving.",
+                  );
+                if (!same(base, remote)) {
+                  const merged = mergeScript(base, nextScenes, remote, choices);
+                  if (merged.conflicts.length) {
+                    review(merged.conflicts);
+                    throw new Error(
+                      "The same part of the script changed elsewhere. Choose which version to save.",
+                    );
+                  }
+                  // Old undo snapshots must never roll back a collaborator's work.
+                  undoStack.current = [];
+                  redoStack.current = [];
+                  lastEdit.current = {};
+                  snapshot = ++revision.current;
+                  nextScenes = merged.scenes;
+                  if (!nextScenes.some((s) => s.id === nextId))
+                    nextId = nextScenes[0].id;
+                  setScenes(nextScenes);
+                  setActiveSceneId((current) =>
+                    nextScenes.some((s) => s.id === current) ? current : nextId,
+                  );
+                }
+                return true;
+              });
+              if (!prepared) return false;
+            }
+          }
           if (snapshot !== revision.current) return false;
+          review([]);
           setDirty(false);
           setSaveState("saved");
           setError("");
           return true;
         } catch (e) {
+          if (snapshot !== revision.current) return false;
           setError(e.message);
           setSaveState("failed");
           return false;
@@ -111,7 +202,7 @@ function ScriptEditorV2({ ref, shared = false, episode }) {
       pending.current = task;
       return task;
     },
-    [id, scenes, activeSceneId, episode],
+    [id, scenes, activeSceneId, episode, project],
   );
   useImperativeHandle(ref, () => ({ flush: () => (dirty ? save() : true) }), [
     dirty,
@@ -158,9 +249,6 @@ function ScriptEditorV2({ ref, shared = false, episode }) {
     };
   }, [dirty, save]);
 
-  const undoStack = useRef([]),
-    redoStack = useRef([]),
-    lastEdit = useRef({});
   const [focus, setFocus] = useState(false),
     [help, setHelp] = useState(false),
     [exporting, setExporting] = useState(false);
@@ -271,6 +359,25 @@ function ScriptEditorV2({ ref, shared = false, episode }) {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   });
+  function downloadBackup() {
+    const text = scenes
+      .map((s) =>
+        [s.title, s.sceneTitle, s.heading, ...s.blocks.map((b) => b.content)]
+          .filter(Boolean)
+          .join("\n\n"),
+      )
+      .join("\n\n");
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(
+      new Blob([text], { type: "text/plain;charset=utf-8" }),
+    );
+    link.download =
+      project.name +
+      (episode ? " - Episode " + episode.number : "") +
+      " - unsaved.txt";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }
   const leave = () => navigate(`/projects/${id}` + (episode ? "/script" : ""));
   const saveLabel =
     saveState === "saving"
@@ -344,9 +451,48 @@ function ScriptEditorV2({ ref, shared = false, episode }) {
         </div>
       </header>
       {error && (
-        <p role="alert" className="saveError">
-          {error}
-        </p>
+        <div className="saveError">
+          <p role="alert">{error}</p>
+          <button type="button" onClick={downloadBackup}>
+            Download my text
+          </button>
+          {conflicts.length > 0 && (
+            <section className="save-review">
+              {conflicts.map((item, index) => (
+                <fieldset key={item.path}>
+                  <legend>{item.label}</legend>
+                  {["mine", "saved"].map((key) => (
+                    <label key={key}>
+                      <input
+                        type="radio"
+                        name={"choice" + index}
+                        checked={item.choice === key}
+                        onChange={() =>
+                          review(
+                            conflicts.map((c) =>
+                              c === item ? { ...c, choice: key } : c,
+                            ),
+                          )
+                        }
+                      />
+                      {key === "mine" ? "My edit" : "Saved version"}
+                      <span>{describeConflict(item[key])}</span>
+                    </label>
+                  ))}
+                </fieldset>
+              ))}
+              <button
+                className="gold"
+                disabled={
+                  saveState === "saving" || conflicts.some((c) => !c.choice)
+                }
+                onClick={() => save(scenes, activeSceneId, conflicts)}
+              >
+                Save selected changes
+              </button>
+            </section>
+          )}
+        </div>
       )}
       <div className="draft-tools">
         <button title="Undo" aria-label="Undo" onClick={() => travel(true)}>
