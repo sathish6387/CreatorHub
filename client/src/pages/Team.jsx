@@ -1,5 +1,6 @@
 import { useEffect, useState, lazy, Suspense } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, Route, Routes, useLocation } from "react-router-dom";
+import ScriptEditorV2 from "./ScriptEditorV2";
 import {
   FiArrowLeft,
   FiArrowUpRight,
@@ -174,9 +175,9 @@ function Members({ project }) {
         {retry}
       </div>
       <p>
-        Only the owner can edit or restore the script. Everyone can read and
-        leave notes. ADs and Editors can also manage pre-production, including
-        contact details.
+        Owners and ADs can edit the script. Only the owner can restore drafts.
+        Everyone can read and leave notes. ADs and Editors can manage
+        pre-production, including contact details.
       </p>
       <form onSubmit={invite}>
         <label>
@@ -348,9 +349,22 @@ function Shared() {
   const base = "/projects/" + projectId;
   const { pathname } = useLocation();
   const planner = ["ad", "editor"].includes(role);
+  const canWrite = role === "ad";
+  if (canWrite && pathname === base + "/script")
+    return (
+      <div className="workspace writing">
+        <Routes>
+          <Route
+            path="/projects/:id/script"
+            element={<ScriptEditorV2 shared />}
+          />
+        </Routes>
+      </div>
+    );
   const links = planner
     ? [
         ["Script & feedback", ""],
+        ...(canWrite ? [["Edit script", "/script"]] : []),
         ["Pre-production", "/prep"],
       ]
     : [];
@@ -358,7 +372,8 @@ function Shared() {
     <section className="team-page">
       <h1>{project.name}</h1>
       <p>
-        Shared by {owner} · {roleLabel[role]} · Read-only script
+        Shared by {owner} · {roleLabel[role]} ·{" "}
+        {canWrite ? "Can edit script" : "Read-only script"}
       </p>
       <div className="team-columns">
         <div className="team-reader">

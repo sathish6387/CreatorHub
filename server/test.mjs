@@ -255,7 +255,7 @@ test("sharing isolates projects, protects contacts and enforces role changes and
     assert.equal((await setRole(role)).status, 200);
     assert.equal(
       (await shared("workspace/script:11", save, "PUT")).status,
-      403,
+      role === "ad" ? 200 : 403,
     );
     assert.equal((await shared("projects/11/drafts")).status, 403);
     const data = (await (await shared("workspace")).json()).data;
@@ -263,6 +263,7 @@ test("sharing isolates projects, protects contacts and enforces role changes and
   }
   const prepSave = {
     ...save,
+    version: 1,
     value: { characters: [], cast: [], crew: [], locations: [] },
   };
   assert.equal(
@@ -288,7 +289,7 @@ test("sharing isolates projects, protects contacts and enforces role changes and
     (
       await owner.send(
         "projects/11",
-        { account: owner.id, version: 1 },
+        { account: owner.id, version: 2 },
         "DELETE",
       )
     ).status,
@@ -425,6 +426,16 @@ test(
     await writer.locator(".team-header").getByText("Pre-production").click();
     await writer.locator(".prep").waitFor();
     assert.equal(await writer.getByLabel("Scene heading").count(), 0);
+    await writer.getByRole("link", { name: "Edit script" }).click();
+    await writer.getByLabel("Scene heading").fill("EXT. VALLEY - DAWN");
+    await writer.getByText("Saved", { exact: true }).waitFor();
+    await writer.getByLabel("Back to project").click();
+    await owner.goto(url + "/projects/42/script");
+    assert.equal(
+      await owner.getByLabel("Scene heading").inputValue(),
+      "EXT. VALLEY - DAWN",
+    );
+    await owner.goto(url + "/projects/42/team");
     owner.once("dialog", (d) => d.accept());
     await owner.getByRole("button", { name: "Remove", exact: true }).click();
     await change.waitFor({ state: "detached" });

@@ -66,7 +66,7 @@ Open **Team & feedback** on a project, or choose the people icon in the header a
 Recipients can accept or decline in **Team** or directly on the dashboard. The bell counts pending invitations. New invitations open a panel beneath the greeting. Hiding the panel keeps invitations pending. The dashboard checks on entry, on returning to the tab and every 15 seconds while visible. Notifications stay inside CreatorHub.
 
 - Owners manage invitations, change roles, remove members, delete projects and moderate feedback.
-- Only owners can edit or restore scripts. Editors and Assistant Directors (ADs) can manage production plans and contacts.
+- Owners and Assistant Directors (ADs) can edit scripts. Only owners can restore drafts. Editors and ADs can manage production plans and contacts.
 - Reviewers and Artists can read the current screenplay and add feedback. They cannot open drafts, scene planning notes or the production directory.
 
 Use the scene selector in Feedback to post a scene note or choose the whole project. Members can delete their own notes. Owners and editors can resolve or reopen notes. Refresh lists for updates. Each project supports up to 200 notes. An owner can have up to 500 pending and accepted memberships across projects.

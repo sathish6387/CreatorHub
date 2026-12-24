@@ -34,6 +34,9 @@ export async function installTeam(api, users) {
     const planner = ["editor", "ad"].includes(access.role);
     const permitted =
       (req.method === "GET" && req.path === "/workspace") ||
+      (access.role === "ad" &&
+        req.method === "PUT" &&
+        req.path === "/workspace/script:" + id) ||
       (req.path === base + "/notes" &&
         ["GET", "POST", "PATCH", "DELETE"].includes(req.method)) ||
       (planner && req.method === "POST" && req.path === base + "/storyboard") ||

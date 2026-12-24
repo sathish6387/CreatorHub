@@ -346,10 +346,12 @@ function ScriptEditorV2({ ref, shared = false }) {
         >
           <FiPrinter />
         </button>
-        <button onClick={() => setExporting(true)} title="Download PDF">
-          <FiDownload />
-          PDF
-        </button>
+        {!shared && (
+          <button onClick={() => setExporting(true)} title="Download PDF">
+            <FiDownload />
+            PDF
+          </button>
+        )}
         <button
           title="Focus mode"
           aria-label="Focus mode"
