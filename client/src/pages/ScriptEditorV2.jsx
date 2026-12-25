@@ -6,7 +6,8 @@ import {
   cast,
   newScene,
 } from "../store";
-import { refreshForEdit, getData } from "../api";
+import { latestDraft, draftWriter } from "../localDraft";
+import { account, sharedBase, refreshForEdit, getData } from "../api";
 import { mergeScript, same } from "../mergeScript";
 import { paginate } from "./pagination";
 import ScriptExport from "./ScriptExport";
@@ -82,21 +83,64 @@ function describeConflict(value) {
       .join("\n");
   return String(value) || "(empty)";
 }
-function ScriptEditorV2({ ref, shared = false, episode }) {
+function ScriptEditorV2(props) {
+  const { id } = useParams();
+  const scope = JSON.stringify([
+    account().id,
+    sharedBase,
+    id,
+    props.episode?.id,
+  ]);
+  const [loaded, setLoaded] = useState(null);
+  useEffect(() => {
+    let live = true;
+    latestDraft(scope)
+      .catch(() => null)
+      .then((draft) => {
+        if (live) setLoaded({ scope, draft });
+      });
+    return () => {
+      live = false;
+    };
+  }, [scope]);
+  if (loaded?.scope !== scope) return <p role="status">Opening script…</p>;
+  return <Editor {...props} key={scope} scope={scope} draft={loaded.draft} />;
+}
+
+function Editor({ ref, shared = false, episode, scope, draft }) {
   const navigate = useNavigate();
   const { id } = useParams();
   const { state } = useLocation();
   const [project] = useState(
     () => findProject(id) || state?.project || { id, name: "Project Script" },
   );
-  const [scenes, setScenes] = useState(() => episodeScenes(project, episode));
+  const [backup] = useState(() => draftWriter(scope, draft));
+  const [recovered] = useState(() =>
+    draft && !same(draft.scenes, episodeScenes(project, episode))
+      ? draft
+      : null,
+  );
+  const recoveryBase = useRef(recovered?.base);
+  const [notice, setNotice] = useState(Boolean(recovered));
+  const [localStatus, setLocalStatus] = useState("");
+  const [scenes, setScenes] = useState(
+    () => recovered?.scenes || episodeScenes(project, episode),
+  );
   const [activeSceneId, setActiveSceneId] = useState(() => {
     const selected =
-      state?.sceneId || episode?.activeSceneId || script(id).activeSceneId;
+      recovered?.activeSceneId ||
+      state?.sceneId ||
+      episode?.activeSceneId ||
+      script(id).activeSceneId;
     return scenes.find((s) => s.id === selected)?.id || scenes[0].id;
   });
-  const [saveState, setSaveState] = useState("saved");
-  const [dirty, setDirty] = useState(false);
+  const [saveState, setSaveState] = useState(recovered ? "saving" : "saved");
+  const [dirty, setDirty] = useState(Boolean(recovered));
+  const protecting = useRef(Boolean(recovered));
+  const latestEdit = useRef(null);
+  useEffect(() => {
+    if (draft && !recovered) backup(null).catch(() => {});
+  }, [backup, draft, recovered]);
   const timer = useRef(null);
   const textareaRefs = useRef({});
   const headingRef = useRef(null);
@@ -111,12 +155,70 @@ function ScriptEditorV2({ ref, shared = false, episode }) {
   const pending = useRef(Promise.resolve());
   const [error, setError] = useState("");
   const [conflicts, review] = useState([]);
+  const protect = useCallback(
+    async (rows, selected) => {
+      protecting.current = true;
+      try {
+        await backup({
+          scenes: rows,
+          activeSceneId: selected,
+          base: recoveryBase.current || episodeScenes(project, episode),
+        });
+        setLocalStatus("Saved locally in this browser.");
+      } catch {
+        setLocalStatus(
+          "Local backup failed. Download your text before leaving.",
+        );
+      }
+    },
+    [backup, project, episode],
+  );
+
+  useEffect(() => {
+    if (!dirty) return;
+    latestEdit.current = { scenes, activeSceneId };
+    const persist = () => {
+      if (protecting.current) void protect(scenes, activeSceneId);
+    };
+    persist();
+    window.addEventListener("pagehide", persist);
+    return () => window.removeEventListener("pagehide", persist);
+  }, [dirty, protect, scenes, activeSceneId]);
+
   const save = useCallback(
     (nextScenes = scenes, nextId = activeSceneId, choices = []) => {
       let snapshot = revision.current;
       setSaveState("saving");
       const task = pending.current.then(async () => {
         try {
+          if (snapshot !== revision.current) return false;
+          function integrate(base, remote) {
+            if (!same(base, remote)) {
+              const merged = mergeScript(base, nextScenes, remote, choices);
+              if (merged.conflicts.length) {
+                review(merged.conflicts);
+                throw new Error(
+                  "The same part of the script changed elsewhere. Choose which version to save.",
+                );
+              }
+              // Old undo snapshots must never roll back a collaborator's work.
+              undoStack.current = [];
+              redoStack.current = [];
+              lastEdit.current = {};
+              snapshot = ++revision.current;
+              nextScenes = merged.scenes;
+              if (!nextScenes.some((s) => s.id === nextId))
+                nextId = nextScenes[0].id;
+              setScenes(nextScenes);
+              setActiveSceneId((current) =>
+                nextScenes.some((s) => s.id === current) ? current : nextId,
+              );
+            }
+          }
+          if (recoveryBase.current) {
+            integrate(recoveryBase.current, episodeScenes(project, episode));
+            recoveryBase.current = null;
+          }
           for (let attempt = 0; ; attempt++) {
             if (snapshot !== revision.current) return false;
             try {
@@ -160,39 +262,35 @@ function ScriptEditorV2({ ref, shared = false, episode }) {
                   throw new Error(
                     "This script is no longer available. Download your draft before leaving.",
                   );
-                if (!same(base, remote)) {
-                  const merged = mergeScript(base, nextScenes, remote, choices);
-                  if (merged.conflicts.length) {
-                    review(merged.conflicts);
-                    throw new Error(
-                      "The same part of the script changed elsewhere. Choose which version to save.",
-                    );
-                  }
-                  // Old undo snapshots must never roll back a collaborator's work.
-                  undoStack.current = [];
-                  redoStack.current = [];
-                  lastEdit.current = {};
-                  snapshot = ++revision.current;
-                  nextScenes = merged.scenes;
-                  if (!nextScenes.some((s) => s.id === nextId))
-                    nextId = nextScenes[0].id;
-                  setScenes(nextScenes);
-                  setActiveSceneId((current) =>
-                    nextScenes.some((s) => s.id === current) ? current : nextId,
-                  );
-                }
+                integrate(base, remote);
                 return true;
               });
               if (!prepared) return false;
             }
           }
           if (snapshot !== revision.current) return false;
+          if (protecting.current) {
+            protecting.current = false;
+            backup(null).catch(() =>
+              setError(
+                "Saved online, but the local backup could not be removed.",
+              ),
+            );
+            setLocalStatus("");
+          }
           review([]);
           setDirty(false);
           setSaveState("saved");
           setError("");
           return true;
         } catch (e) {
+          // A slow request can fail after the writer has continued typing.
+          if (snapshot !== revision.current) {
+            const latest = latestEdit.current;
+            if (latest) await protect(latest.scenes, latest.activeSceneId);
+            return false;
+          }
+          await protect(nextScenes, nextId);
           if (snapshot !== revision.current) return false;
           setError(e.message);
           setSaveState("failed");
@@ -202,8 +300,14 @@ function ScriptEditorV2({ ref, shared = false, episode }) {
       pending.current = task;
       return task;
     },
-    [id, scenes, activeSceneId, episode, project],
+    [id, scenes, activeSceneId, episode, project, protect, backup],
   );
+  useEffect(() => {
+    if (!dirty || saveState !== "failed" || conflicts.length) return;
+    const retry = () => save();
+    window.addEventListener("online", retry);
+    return () => window.removeEventListener("online", retry);
+  }, [dirty, saveState, conflicts, save]);
   useImperativeHandle(ref, () => ({ flush: () => (dirty ? save() : true) }), [
     dirty,
     save,
@@ -450,9 +554,25 @@ function ScriptEditorV2({ ref, shared = false, episode }) {
           </button>
         </div>
       </header>
+      {notice && (
+        <div
+          className="flex items-center justify-center gap-3 py-2 text-sm"
+          role="status"
+        >
+          Recovered your unsaved script from this browser.
+          <button
+            aria-label="Dismiss recovery message"
+            onClick={() => setNotice(false)}
+          >
+            <FiX />
+          </button>
+        </div>
+      )}
       {error && (
         <div className="saveError">
-          <p role="alert">{error}</p>
+          <p role="alert">
+            {error} {localStatus}
+          </p>
           <button type="button" onClick={downloadBackup}>
             Download my text
           </button>

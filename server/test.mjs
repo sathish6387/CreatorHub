@@ -574,17 +574,17 @@ test(
     // Simulate two open tabs, including overlapping edits after a successful retry.
     await page.goto(page.url().split("/team")[0]);
     await open("Pilot");
-    const secondTab = await context.newPage();
+    let secondTab = await context.newPage();
     secondTab.setDefaultTimeout(9000);
     await secondTab.goto(page.url());
-    const title = secondTab.getByLabel("Scene title", { exact: true });
+    let title = secondTab.getByLabel("Scene title", { exact: true });
     await title.waitFor();
     const savedIn = (tab) => tab.getByText("Saved", { exact: true }).waitFor();
     await action.fill("Owner edit");
     await savedIn(page);
     await title.fill("சந்திப்பு");
     await savedIn(secondTab);
-    const secondAction = secondTab.getByLabel("action", { exact: true });
+    let secondAction = secondTab.getByLabel("action", { exact: true });
     assert.equal(await secondAction.inputValue(), "Owner edit");
     await action.fill("New owner edit");
     await savedIn(page);
@@ -596,6 +596,16 @@ test(
       .locator(".save-review")
       .getByText("New owner edit", { exact: true })
       .waitFor();
+    await secondTab.getByText(/Saved locally in this browser/).waitFor();
+    await secondTab.close();
+    secondTab = await context.newPage();
+    secondTab.setDefaultTimeout(9000);
+    await secondTab.goto(page.url());
+    title = secondTab.getByLabel("Scene title", { exact: true });
+    secondAction = secondTab.getByLabel("action", { exact: true });
+    await secondTab.getByText(/Recovered your unsaved script/).waitFor();
+    await secondTab.getByText("Save selected changes").waitFor();
+    assert.equal(await secondAction.inputValue(), "My alternate line");
     await secondTab.getByLabel(/My edit/).check();
     await secondTab.getByText("Save selected changes").click();
     await savedIn(secondTab);
@@ -1919,20 +1929,37 @@ test(
         });
     }
     await page.getByLabel("Add scene").click();
-    await page.route("**/api/workspace/script:*", (route) => route.abort(), {
-      times: 1,
+    const scriptRoute = "**/api/workspace/script:*";
+    const delayed = new Promise((resolve) => {
+      void page.route(scriptRoute, (route) => resolve(route), { times: 1 });
     });
     await page
       .getByLabel("Scene title", { exact: true })
       .fill("River crossing");
+    const requestInFlight = await delayed;
+    await page.route(scriptRoute, (route) => route.abort(), { times: 1 });
     await page.getByLabel("Scene heading").fill("EXT. RIVER - NIGHT");
+    await requestInFlight.abort();
     await page.getByText("Save failed", { exact: true }).waitFor();
+    await page.getByText(/Saved locally in this browser/).waitFor();
+    await page.reload();
+    await page.getByText(/Recovered your unsaved script/).waitFor();
+    assert.equal(
+      await page.getByLabel("Scene title", { exact: true }).inputValue(),
+      "River crossing",
+    );
     assert.equal(
       await page.getByLabel("Scene heading").inputValue(),
       "EXT. RIVER - NIGHT",
     );
     await page.keyboard.press("Control+s");
     await page.getByText("Saved", { exact: true }).waitFor();
+    await page.reload();
+    await page.getByText("Saved", { exact: true }).waitFor();
+    assert.equal(
+      await page.getByText(/Recovered your unsaved script/).count(),
+      0,
+    );
     await page.getByLabel("Back to project").click();
     await page.locator(".feed a").first().click();
     await page.reload();
