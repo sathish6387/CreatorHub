@@ -144,7 +144,10 @@ export function breakdown(saved, scenes) {
       continue;
     }
     create("cast", part, {
-      name: actor || clean("Uncast · " + character.name),
+      name:
+        actor && !hidden.has("former:cast:" + key(actor))
+          ? actor
+          : clean("Uncast · " + character.name),
       characterIds: [character.id],
       phone: "",
       email: "",
@@ -155,7 +158,14 @@ export function breakdown(saved, scenes) {
       create("crew", role, {
         department,
         role,
-        name: name || clean("Open · " + role),
+        name:
+          name &&
+          !(
+            /^(AD|Assistant Director)$/i.test(role) &&
+            hidden.has("former:crew:" + key(name))
+          )
+            ? name
+            : clean("Open · " + role),
         phone: "",
         email: "",
       });

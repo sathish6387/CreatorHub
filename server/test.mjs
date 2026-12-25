@@ -1,3 +1,4 @@
+import { breakdown } from "../client/src/pages/breakdown.js";
 import { backfillDirectory } from "./backfill-directory.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -915,6 +916,24 @@ test("series invitations restrict feedback, drafts, production, saves and alerts
   const artist = await register("Artist");
   const cast = async () =>
     (await (await owner.send("workspace")).json()).data["prep:22"].byEpisode;
+  assert.deepEqual((await cast())[a], plans[a]);
+  assert.deepEqual((await cast())[c].crew, []);
+  assert.equal(
+    (await owner.send(team + "/" + grant.id, { episodeIds: [a, c] }, "PATCH"))
+      .status,
+    200,
+  );
+  assert.equal((await cast())[c].crew.length, 1);
+  assert.deepEqual((await cast())[a], plans[a]);
+  assert.equal(
+    (await owner.send(team + "/" + grant.id, { role: "remove" }, "PATCH"))
+      .status,
+    200,
+  );
+  assert.equal(
+    (await cast())[a].crew.length + (await cast())[c].crew.length,
+    0,
+  );
   for (let round = 0; round < 2; round++) {
     assert.equal(
       (
@@ -928,7 +947,7 @@ test("series invitations restrict feedback, drafts, production, saves and alerts
     );
     const [invitation] = await (await artist.send("team")).json();
     const path = "team/" + invitation.id;
-    assert.equal((await cast())[b].cast.length, round);
+    assert.equal((await cast())[b].cast.length, 0);
     assert.equal(
       (await artist.send(path, { action: "accept" }, "PATCH")).status,
       200,
@@ -944,10 +963,32 @@ test("series invitations restrict feedback, drafts, production, saves and alerts
     assert.deepEqual(directory[b].cast[0].characterIds, []);
     assert.equal(directory[b].crew.length, 0);
     assert.equal(directory[a].cast.length + directory[c].cast.length, 0);
-    assert.equal(
-      (await artist.send(path, { action: "leave" }, "PATCH")).status,
-      200,
-    );
+    if (round === 0) {
+      const path = team + "/" + invitation.id;
+      assert.equal(
+        (await owner.send(path, { episodeIds: [b, c] }, "PATCH")).status,
+        200,
+      );
+      const kept = (await cast())[c].cast;
+      assert.equal(kept.length, 1);
+      assert.equal(
+        (await owner.send(path, { episodeIds: [c] }, "PATCH")).status,
+        200,
+      );
+      assert.deepEqual((await cast())[c].cast, kept);
+      assert.equal((await cast())[b].cast.length, 0);
+      assert.equal(
+        (await owner.send(path, { role: "remove" }, "PATCH")).status,
+        200,
+      );
+      assert.equal((await cast())[c].cast.length, 0);
+    } else {
+      assert.equal(
+        (await artist.send(path, { action: "leave" }, "PATCH")).status,
+        200,
+      );
+      assert.equal((await cast())[b].cast.length, 0);
+    }
   }
 });
 test("sharing isolates projects, protects contacts and enforces role changes and revocation", async (t) => {
@@ -2784,4 +2825,94 @@ test("existing accepted team members are backfilled once, only in assigned direc
   assert.equal(plans[b].crew.length, 0);
   assert.equal((await backfillDirectory(users, true)).updated, 0);
   assert.deepEqual(await read(), result);
+});
+
+test("removing accepted film members clears only linked credits and shoot-day assignments", async (t) => {
+  const { db, request } = await setup(t);
+  const register = async (name, data = {}) => {
+    const email = name + "@example.com";
+    const res = await request("auth/register", {
+      name,
+      email,
+      data,
+      password: randomUUID(),
+    });
+    const cookie = res.headers.get("set-cookie").split(";")[0];
+    return {
+      email,
+      send: (path, body, method) => request(path, body, cookie, method),
+    };
+  };
+  const owner = await register("director", { projects: [film(11, "Shared")] });
+  const path = "projects/11/team";
+  async function join(name, role) {
+    const member = await register(name);
+    assert.equal(
+      (await owner.send(path, { email: member.email, role })).status,
+      200,
+    );
+    const [grant] = await (await member.send("team")).json();
+    assert.equal(
+      (await member.send("team/" + grant.id, { action: "accept" }, "PATCH"))
+        .status,
+      200,
+    );
+    return grant.id;
+  }
+  const ad = await join("alex", "ad"),
+    artist = await join("kim", "artist");
+  const read = async () =>
+    (await (await owner.send("workspace")).json()).data["prep:11"];
+  const plan = await read();
+  const assistant = plan.crew[0],
+    actor = plan.cast[0];
+  const operator = {
+    ...assistant,
+    role: "Operator",
+    department: "Camera",
+    id: "camera",
+  };
+  plan.crew.push(operator);
+  assistant.email = "updated@example.com";
+  plan.characters.push({
+    id: "lead",
+    name: "Lead",
+    appearance: "",
+    sceneIds: [],
+  });
+  actor.characterIds = ["lead"];
+  plan.days = [{ id: "day", people: [actor.id, assistant.id, operator.id] }];
+  // Simulate an older accepted artist without a stored directory link.
+  await db
+    .collection("users")
+    .updateOne(
+      { name: "director", "team.id": artist },
+      { $set: { "data.prep:11": plan }, $unset: { "team.$.directory": "" } },
+    );
+  const remove = (id) =>
+    owner.send(path + "/" + id, { role: "remove" }, "PATCH");
+  assert.equal((await remove(ad)).status, 200);
+  const partial = await read();
+  assert.deepEqual(partial.crew, [operator]);
+  assert.deepEqual(partial.cast, [actor]);
+  assert.deepEqual(partial.days[0].people, [actor.id, operator.id]);
+  assert.equal((await remove(artist)).status, 200);
+  const final = await read();
+  assert.deepEqual(final.cast, []);
+  assert.deepEqual(final.crew, [operator]);
+  assert.deepEqual(final.characters, plan.characters);
+  assert.deepEqual(final.days[0].people, [operator.id]);
+  const directory = breakdown(final, [
+    {
+      id: "s",
+      heading: "",
+      blocks: [{ type: "action", content: "AD: Alex\nCast: Kim as Lead" }],
+    },
+  ]);
+  assert.equal(directory.cast[0].name, "Uncast · Lead");
+  assert.equal(
+    directory.crew.find((person) => person.role === "Assistant Director").name,
+    "Open · Assistant Director",
+  );
+  assert.ok(directory.crew.some((person) => person.id === operator.id));
 });

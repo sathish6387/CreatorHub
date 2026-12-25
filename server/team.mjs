@@ -68,7 +68,7 @@ const denied = (res) =>
 const normalize = (value) =>
   value.trim().normalize().toLowerCase().replace(/\s+/g, " ");
 
-function addContact(plan, grant) {
+function addContact(plan, grant, directory, scope) {
   const ad = grant.role === "ad";
   const rows = ad ? plan.crew : plan.cast;
   const eligible = rows.filter(
@@ -87,6 +87,8 @@ function addContact(plan, grant) {
           !row.email &&
           row.name === "Open · Assistant Director",
       ));
+  const id = existing?.id ?? randomUUID();
+  if (directory) directory[scope] = { id, group: ad ? "crew" : "cast" };
   if (existing) {
     if (existing.email && !existing.automatic) return false;
     if (existing.automatic) existing.name = grant.name;
@@ -94,7 +96,7 @@ function addContact(plan, grant) {
     existing.automatic = false;
   } else {
     rows.push({
-      id: randomUUID(),
+      id,
       name: grant.name,
       email: grant.email,
       phone: "",
@@ -107,13 +109,14 @@ function addContact(plan, grant) {
   return true;
 }
 
-export function enroll(data, grant) {
+export function enroll(data, grant, directory) {
   const project = data.projects?.find((p) => p.id === grant.projectId);
   if (!project || !["ad", "artist"].includes(grant.role)) return;
   const key = "prep:" + project.id;
   const blank = () => ({ characters: [], cast: [], crew: [], locations: [] });
   if (project.type !== "Web Series") {
-    if (addContact((data[key] ??= blank()), grant)) return key;
+    if (addContact((data[key] ??= blank()), grant, directory, "film"))
+      return key;
     return;
   }
   scopeProduction(data, [project]);
@@ -121,7 +124,8 @@ export function enroll(data, grant) {
   let changed = false;
   for (const { id } of seriesEpisodes(data, project.id)) {
     if (grant.episodeIds && !grant.episodeIds.includes(id)) continue;
-    if (addContact((plans[id] ??= blank()), grant)) changed = true;
+    if (addContact((plans[id] ??= blank()), grant, directory, id))
+      changed = true;
   }
   if (changed) return key;
 }
@@ -136,8 +140,11 @@ async function acceptInvitation(users, match, res) {
     );
     if (!owner) return denied(res);
     const grant = owner.team[0];
-    const key = enroll(owner.data, grant);
+    const directory = {};
+    const key = enroll(owner.data, grant, directory);
     const update = { $set: { "team.$.accepted": true } };
+    if (Object.keys(directory).length)
+      update.$set["team.$.directory"] = directory;
     if (key) {
       if (BSON.calculateObjectSize(owner.data) > 12000000)
         return error(
@@ -169,6 +176,140 @@ async function acceptInvitation(users, match, res) {
     409,
     "The project changed. Please accept the invitation again.",
   );
+}
+
+// Use the linked row even if its contact details changed. Older invitations
+// predate these links, so only fall back to a matching email and role.
+function removeContact(plan, grant, scope) {
+  if (!plan) return false;
+  const link = grant.directory?.[scope];
+  const group =
+    link?.group ??
+    (grant.role === "ad" ? "crew" : grant.role === "artist" ? "cast" : null);
+  if (!group) return false;
+  const row = plan[group].find((person) =>
+    link
+      ? person.id === link.id
+      : person.email &&
+        normalize(person.email) === normalize(grant.email) &&
+        (group === "cast" ||
+          /^(ad|assistant director)$/i.test(person.role.trim())),
+  );
+  if (!row) return false;
+  plan[group] = plan[group].filter((person) => person.id !== row.id);
+  for (const day of plan.days || [])
+    day.people = day.people.filter((id) => id !== row.id);
+  // Keep the role open if an old screenplay credit still names this member.
+  const dismissed = new Set(plan.dismissed);
+  for (const name of [row.name, grant.name]) {
+    const credit = name.trim().normalize().toUpperCase().replace(/\s+/g, " ");
+    dismissed.add("former:" + group + ":" + credit);
+  }
+  plan.dismissed = [...dismissed];
+  return true;
+}
+
+function updateDirectory(data, grant, removing, episodeIds, role, update) {
+  if (!grant.accepted || (!removing && !episodeIds)) return;
+  const project = data.projects?.find((p) => p.id === grant.projectId);
+  if (!project) return;
+  const key = "prep:" + project.id;
+  if (project.type !== "Web Series")
+    return removing && removeContact(data[key], grant, "film")
+      ? key
+      : undefined;
+
+  scopeProduction(data, [project]);
+  const directory = { ...grant.directory };
+  const added = [];
+  let changed = false;
+  for (const { id } of seriesEpisodes(data, project.id)) {
+    const before = !grant.episodeIds || grant.episodeIds.includes(id);
+    const after = !removing && episodeIds.includes(id);
+    if (before && !after) {
+      if (removeContact(data[key]?.byEpisode[id], grant, id)) changed = true;
+      delete directory[id];
+    } else if (!before && after) added.push(id);
+  }
+  if (
+    added.length &&
+    enroll(
+      data,
+      { ...grant, role: role || grant.role, episodeIds: added },
+      directory,
+    )
+  )
+    changed = true;
+  if (!removing) update.$set["team.$.directory"] = directory;
+  if (changed) return key;
+}
+
+// Update membership, production records and schedule references atomically.
+async function changeAccess(users, res, filter, match, role, episodeIds) {
+  const removing = role === "remove";
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const owner = await users.findOne(
+      { ...filter, team: { $elemMatch: match } },
+      { projection: { version: 1, data: 1, team: { $elemMatch: match } } },
+    );
+    if (!owner) return denied(res);
+    const grant = owner.team[0];
+    if (episodeIds) {
+      const series = owner.data.projects?.some(
+        (p) => p.id === grant.projectId && p.type === "Web Series",
+      );
+      const ids = seriesEpisodes(owner.data, grant.projectId).map((e) => e.id);
+      if (!series || !episodeIds.every((id) => ids.includes(id)))
+        return error(res, 400, "Select available episodes.");
+    }
+    const update = removing
+      ? { $pull: { team: match } }
+      : {
+          $set: {
+            ...(role && { "team.$.role": role }),
+            ...(episodeIds && { "team.$.episodeIds": episodeIds }),
+          },
+          ...(role &&
+            role !== "ad" && {
+              $unset: {
+                "team.$.scriptAlert": "",
+                "team.$.peerAlerts": "",
+                "team.$.sessionAlerts": "",
+              },
+            }),
+        };
+    const key = updateDirectory(
+      owner.data,
+      grant,
+      removing,
+      episodeIds,
+      role,
+      update,
+    );
+    if (key) {
+      if (!removing && BSON.calculateObjectSize(owner.data) > 12000000)
+        return error(res, 413, "Workspace storage limit reached.");
+      (update.$set ??= {})["data." + key] = owner.data[key];
+      update.$inc = { version: 1 };
+    }
+    const result = await users.updateOne(
+      {
+        _id: owner._id,
+        version: owner.version,
+        team: {
+          $elemMatch: {
+            ...match,
+            role: grant.role,
+            accepted: grant.accepted,
+            episodeIds: grant.episodeIds ?? { $exists: false },
+          },
+        },
+      },
+      update,
+    );
+    if (result.matchedCount) return res.json({ ok: true });
+  }
+  return error(res, 409, "The project changed. Try updating access again.");
 }
 
 const named = { projection: { name: 1, email: 1 } };
@@ -349,6 +490,8 @@ export async function installTeam(api, users) {
     const match = { id, member: String(req.actor) };
     if (action !== "leave") match.accepted = false;
     if (action === "accept") return acceptInvitation(users, match, res);
+    if (action === "leave")
+      return changeAccess(users, res, {}, match, "remove");
     const result = await users.updateOne(
       { team: { $elemMatch: match } },
       { $pull: { team: match } },
@@ -432,37 +575,20 @@ export async function installTeam(api, users) {
       id: z.uuid().parse(req.params.grant),
     };
     const episodeIds = selection.optional().parse(req.body.episodeIds);
-    const user = await context(users, req.owner, match.projectId);
-    if (!user) return denied(res);
-    if (episodeIds && !validSelection(user, episodeIds))
-      return error(res, 400, "Select available episodes.");
     const value = z
       .union([role, z.literal("remove")])
       .optional()
       .parse(req.body.role);
     if (!value && !episodeIds)
       return error(res, 400, "Choose an access change.");
-    const result = await users.updateOne(
-      { _id: req.owner, version: user.version, team: { $elemMatch: match } },
-      value === "remove"
-        ? { $pull: { team: match } }
-        : {
-            $set: {
-              ...(value && { "team.$.role": value }),
-              ...(episodeIds && { "team.$.episodeIds": episodeIds }),
-            },
-            ...(value &&
-              value !== "ad" && {
-                $unset: {
-                  "team.$.scriptAlert": "",
-                  "team.$.peerAlerts": "",
-                  "team.$.sessionAlerts": "",
-                },
-              }),
-          },
+    return changeAccess(
+      users,
+      res,
+      { _id: req.owner, "data.projects.id": match.projectId },
+      match,
+      value,
+      episodeIds,
     );
-    if (!result.matchedCount) return denied(res);
-    res.json({ ok: true });
   });
 
   api.all("/projects/:id/notes", async (req, res) => {

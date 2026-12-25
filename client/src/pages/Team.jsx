@@ -132,7 +132,9 @@ function Inbox() {
               if (
                 window.confirm(
                   g.accepted
-                    ? "Leave this shared project?"
+                    ? ["ad", "artist"].includes(g.role)
+                      ? "Leave this project? Your cast or crew entry and shoot-day assignments will also be removed."
+                      : "Leave this shared project?"
                     : "Decline this invitation?",
                 )
               )
@@ -307,7 +309,10 @@ function Members({ project, episode }) {
                   window.confirm(
                     "Remove access for " +
                       g.name +
-                      (episode ? " across all episodes?" : "?"),
+                      (episode ? " across all episodes?" : "?") +
+                      (g.accepted && ["ad", "artist"].includes(g.role)
+                        ? " This also removes their cast or crew entry and shoot-day assignments."
+                        : ""),
                   )
                 )
                   change("PATCH", { role: "remove" }, "/" + g.id);
@@ -331,6 +336,12 @@ function Members({ project, episode }) {
                   }}
                 >
                   <EpisodeChecks episodes={episodes} checked={g.episodeIds} />
+                  {g.accepted && ["ad", "artist"].includes(g.role) && (
+                    <p>
+                      Removing episode access also removes this member from that
+                      episode’s cast or crew and shoot days.
+                    </p>
+                  )}
                   <button className="gold" disabled={busy}>
                     Save access
                   </button>
