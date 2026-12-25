@@ -67,7 +67,7 @@ export async function restore() {
 }
 // Serialize refreshes with writes. Never advance the version until the editor
 // has checked its unsaved changes against this exact workspace snapshot.
-export function refreshForEdit(prepare) {
+export function refreshForEdit(prepare, production = false) {
   const workspace = current;
   const task = queue.then(async () => {
     const latest = await request("workspace");
@@ -76,7 +76,9 @@ export function refreshForEdit(prepare) {
       current !== workspace ||
       workspace.user.id !== latest.user.id ||
       workspace.access?.projectId !== latest.access?.projectId ||
-      (workspace.access && latest.access?.role !== "ad")
+      (workspace.access &&
+        latest.access?.role !== "ad" &&
+        !(production && latest.access?.role === "editor"))
     ) {
       throw new Error(
         "Editing access changed. Keep a copy of your draft before signing in again.",

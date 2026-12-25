@@ -650,20 +650,28 @@ test(
     await context.setOffline(false);
     await savedIn(page);
     // Verify both writes on the server before reopening either script.
-    const synced = await page.waitForFunction(async () => {
-      const response = await fetch("/api/workspace", {
+    const bothSynced = async () => {
+      const response = await page.request.get(url + "/api/workspace", {
         headers: { "X-CreatorHub": "1" },
       });
       const { data } = await response.json();
-      const scenes = data["script:" + location.pathname.split("/")[2]].scenes;
+      const scenes =
+        data["script:" + new URL(pilotUrl).pathname.split("/")[2]].scenes;
       return (
         scenes.some((s) => s.sceneTitle === "Offline finale") &&
         scenes.some((s) =>
           s.blocks.some((b) => b.content === "பயணம் · offline pilot"),
         )
       );
-    });
-    assert.ok(await synced.jsonValue());
+    };
+    const deadline = Date.now() + 6500;
+    while (!(await bothSynced())) {
+      assert.ok(
+        Date.now() < deadline,
+        "Both offline episodes must reach the server before reopening",
+      );
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
     await page.reload();
     assert.equal(await titleInput.inputValue(), "Offline finale");
     await page.goto(pilotUrl);
@@ -844,11 +852,11 @@ test("series invitations restrict feedback, drafts, production, saves and alerts
     scenes: [{ ...scenes[i], heading: "Edited " + i }],
   });
   assert.equal(
-    (await shared(script, save(ad.id, 1, edit(1)), "PUT")).status,
+    (await shared(script, save(ad.id, 2, edit(1)), "PUT")).status,
     403,
   );
   const plan = { cast: [], characters: [], crew: [], locations: [] };
-  const prep = { ...save(owner.id, 1, plan), episodeId: b };
+  const prep = { ...save(owner.id, 2, plan), episodeId: b };
   assert.equal(
     (await shared("workspace/prep:22", { ...prep, account: ad.id }, "PUT"))
       .status,
@@ -858,13 +866,24 @@ test("series invitations restrict feedback, drafts, production, saves and alerts
     (await owner.send("workspace/prep:22", prep, "PUT")).status,
     200,
   );
-  assert.deepEqual((await workspace())["prep:22"].byEpisode, {});
+
+  const plans = (await workspace())["prep:22"].byEpisode;
+  assert.deepEqual(Object.keys(plans).sort(), [a, c].sort());
+  for (const id of [a, c]) {
+    assert.equal(plans[id].crew.length, 1);
+    const [assistant] = plans[id].crew;
+    assert.equal(assistant.name, "Assistant");
+    assert.equal(assistant.email, ad.email.toLowerCase());
+    assert.equal(assistant.department, "Direction");
+    assert.equal(assistant.role, "Assistant Director");
+  }
+  assert.notEqual(plans[a].crew[0].id, plans[c].crew[0].id);
   assert.equal(
-    (await owner.send(script, save(owner.id, 2, edit(1)), "PUT")).status,
+    (await owner.send(script, save(owner.id, 3, edit(1)), "PUT")).status,
     200,
   );
   assert.equal((await inbox()).scriptAlert, undefined);
-  const saved = await shared(script, save(ad.id, 3, edit(0)), "PUT");
+  const saved = await shared(script, save(ad.id, 4, edit(0)), "PUT");
   assert.equal(saved.status, 200);
   assert.doesNotMatch(await saved.text(), /Confidential|Edited 1|scene1/);
   const { entries } = await (await shared(drafts + "?episode=" + a)).json();
@@ -876,7 +895,7 @@ test("series invitations restrict feedback, drafts, production, saves and alerts
     /Edited 1|scene1/,
   );
   assert.equal(
-    (await owner.send(script, save(owner.id, 4, edit(2)), "PUT")).status,
+    (await owner.send(script, save(owner.id, 5, edit(2)), "PUT")).status,
     200,
   );
   assert.equal((await inbox()).scriptAlert.episodeId, c);
@@ -888,10 +907,47 @@ test("series invitations restrict feedback, drafts, production, saves and alerts
   assert.equal((await inbox()).scriptAlert, undefined);
   assert.equal((await shared(notes + c)).status, 403);
   assert.equal(
-    (await shared(script, save(ad.id, 5, edit(2)), "PUT")).status,
+    (await shared(script, save(ad.id, 6, edit(2)), "PUT")).status,
     403,
   );
   assert.equal((await workspace())["script:22"].episodes.length, 1);
+  const artist = await register("Artist");
+  const cast = async () =>
+    (await (await owner.send("workspace")).json()).data["prep:22"].byEpisode;
+  for (let round = 0; round < 2; round++) {
+    assert.equal(
+      (
+        await owner.send(team, {
+          email: artist.email,
+          role: "artist",
+          episodeIds: [b],
+        })
+      ).status,
+      200,
+    );
+    const [invitation] = await (await artist.send("team")).json();
+    const path = "team/" + invitation.id;
+    assert.equal((await cast())[b].cast.length, round);
+    assert.equal(
+      (await artist.send(path, { action: "accept" }, "PATCH")).status,
+      200,
+    );
+    assert.equal(
+      (await artist.send(path, { action: "accept" }, "PATCH")).status,
+      403,
+    );
+    const directory = await cast();
+    assert.equal(directory[b].cast.length, 1);
+    assert.equal(directory[b].cast[0].name, "Artist");
+    assert.equal(directory[b].cast[0].email, artist.email.toLowerCase());
+    assert.deepEqual(directory[b].cast[0].characterIds, []);
+    assert.equal(directory[b].crew.length, 0);
+    assert.equal(directory[a].cast.length + directory[c].cast.length, 0);
+    assert.equal(
+      (await artist.send(path, { action: "leave" }, "PATCH")).status,
+      200,
+    );
+  }
 });
 test("sharing isolates projects, protects contacts and enforces role changes and revocation", async (t) => {
   const { request, db } = await setup(t);
@@ -928,6 +984,22 @@ test("sharing isolates projects, protects contacts and enforces role changes and
     "script:11": script,
     "budget:11": budgetFixture,
     "prep:11": { cast: [], crew: [], locations: [], characters: [] },
+    "prep:12": {
+      cast: [],
+      locations: [],
+      characters: [],
+      crew: [
+        {
+          id: "assistant",
+          name: "Other",
+          phone: "5551234",
+          email: "",
+          notes: "Evening calls",
+          role: "Assistant Director",
+          department: "Direction",
+        },
+      ],
+    },
   });
   const member = await register("Writer"),
     other = await register("Other");
@@ -1032,6 +1104,15 @@ test("sharing isolates projects, protects contacts and enforces role changes and
   await inviteAD(other, 12);
   await inviteAD(peer);
   const pending = await register("Pending");
+  const afterInvites = await (await owner.send("workspace")).json();
+  assert.equal(afterInvites.data["prep:11"].crew.length, 2);
+  assert.equal(afterInvites.data["prep:12"].crew.length, 1);
+  const [existing] = afterInvites.data["prep:12"].crew;
+  assert.equal(existing.email, other.email);
+  assert.equal(existing.id, "assistant");
+  assert.equal(existing.phone, "5551234");
+  assert.equal(existing.notes, "Evening calls");
+  save.version = afterInvites.version;
   const pendingGrant = await inviteAD(pending, 11, false);
   const peerAlerts = async (person, project = 11) =>
     (await (await person.send("team")).json()).find(
@@ -1082,9 +1163,9 @@ test("sharing isolates projects, protects contacts and enforces role changes and
       "PUT",
     );
   assert.equal((await edit(0, "Stale")).status, 409);
-  assert.equal((await edit(1, "New cut")).status, 200);
+  assert.equal((await edit(5, "New cut")).status, 200);
   assert.deepEqual(await alerts(), [notice]);
-  assert.equal((await edit(2, "Next cut")).status, 200);
+  assert.equal((await edit(6, "Next cut")).status, 200);
   await other.send(acknowledge, firstPeerAlert, "PATCH");
   assert.equal((await peerAlerts(peer)).length, 1);
   assert.deepEqual(await peerAlerts(other), []);
@@ -1101,7 +1182,7 @@ test("sharing isolates projects, protects contacts and enforces role changes and
     "workspace/script:11",
     {
       account: owner.id,
-      version: 3,
+      version: 7,
       value: {
         ...script,
         scenes: [{ ...script.scenes[0], heading: "Owner edit" }],
@@ -1144,7 +1225,7 @@ test("sharing isolates projects, protects contacts and enforces role changes and
     assert.equal(result.status, 200);
   };
   await member.send(accept + "/script-alert", ownerNotice, "PATCH");
-  await ownEdit(4, "Owner continues");
+  await ownEdit(8, "Owner continues");
   assert.equal(await adAlert(), undefined);
   const peerInbox = async () =>
     (await (await peer.send("team")).json())[0].scriptAlerts;
@@ -1160,24 +1241,24 @@ test("sharing isolates projects, protects contacts and enforces role changes and
       },
     );
   await expire();
-  await ownEdit(5, "Second session");
+  await ownEdit(9, "Second session");
   assert.notEqual((await adAlert()).session, ownerNotice.session);
   assert.equal((await peerInbox()).length, 2);
   await member.send(accept + "/script-alert", ownerNotice, "PATCH");
   assert.equal((await adAlert()).author, "Owner");
-  assert.equal((await edit(6, "Writer returns")).status, 200);
+  assert.equal((await edit(10, "Writer returns")).status, 200);
   const [again] = await alerts();
   assert.notEqual(again.session, notice.session);
   await owner.send("script-alerts", again, "PATCH");
-  assert.equal((await edit(7, "Writer continues")).status, 200);
+  assert.equal((await edit(11, "Writer continues")).status, 200);
   assert.deepEqual(await alerts(), []);
   await expire();
-  assert.equal((await edit(8, "Writer next session")).status, 200);
+  assert.equal((await edit(12, "Writer next session")).status, 200);
   assert.equal((await alerts()).length, 1);
   assert.equal((await peerAlerts(peer)).length, 3);
   const prepSave = {
     ...save,
-    version: 9,
+    version: 13,
     value: { characters: [], cast: [], crew: [], locations: [] },
   };
   assert.equal(
@@ -1205,7 +1286,7 @@ test("sharing isolates projects, protects contacts and enforces role changes and
     (
       await owner.send(
         "projects/11",
-        { account: owner.id, version: 10 },
+        { account: owner.id, version: 14 },
         "DELETE",
       )
     ).status,

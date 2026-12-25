@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { rateLimit } from "express-rate-limit";
 
-import { seriesEpisodes } from "./production.mjs";
+import { BSON } from "mongodb";
+import { scopeProduction, seriesEpisodes } from "./production.mjs";
 const selection = z
   .array(z.union([z.uuid(), z.literal("original")]))
   .min(1)
@@ -64,6 +65,112 @@ const denied = (res) =>
     403,
     "Access unavailable. Check your team or ask the project owner.",
   );
+const normalize = (value) =>
+  value.trim().normalize().toLowerCase().replace(/\s+/g, " ");
+
+function addContact(plan, grant) {
+  const ad = grant.role === "ad";
+  const rows = ad ? plan.crew : plan.cast;
+  const eligible = rows.filter(
+    (row) => !ad || /^(ad|assistant director)$/i.test(row.role.trim()),
+  );
+  const email = normalize(grant.email);
+  const existing =
+    eligible.find((row) => normalize(row.email) === email) ??
+    eligible.find(
+      (row) => !row.email && normalize(row.name) === normalize(grant.name),
+    ) ??
+    (ad &&
+      eligible.find(
+        (row) =>
+          row.automatic &&
+          !row.email &&
+          row.name === "Open · Assistant Director",
+      ));
+  if (existing) {
+    if (existing.email && !existing.automatic) return false;
+    if (existing.automatic) existing.name = grant.name;
+    existing.email = grant.email;
+    existing.automatic = false;
+  } else {
+    rows.push({
+      id: randomUUID(),
+      name: grant.name,
+      email: grant.email,
+      phone: "",
+      notes: "",
+      ...(ad
+        ? { department: "Direction", role: "Assistant Director" }
+        : { characterIds: [] }),
+    });
+  }
+  return true;
+}
+
+function enroll(data, grant) {
+  const project = data.projects?.find((p) => p.id === grant.projectId);
+  if (!project || !["ad", "artist"].includes(grant.role)) return;
+  const key = "prep:" + project.id;
+  const blank = () => ({ characters: [], cast: [], crew: [], locations: [] });
+  if (project.type !== "Web Series") {
+    if (addContact((data[key] ??= blank()), grant)) return key;
+    return;
+  }
+  scopeProduction(data, [project]);
+  const plans = (data[key] ??= { byEpisode: {} }).byEpisode;
+  let changed = false;
+  for (const { id } of seriesEpisodes(data, project.id)) {
+    if (grant.episodeIds && !grant.episodeIds.includes(id)) continue;
+    if (addContact((plans[id] ??= blank()), grant)) changed = true;
+  }
+  if (changed) return key;
+}
+
+// Grant and directory live on the same owner document. Match both the grant
+// and workspace version so neither concurrent role changes nor edits get lost.
+async function acceptInvitation(users, match, res) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const owner = await users.findOne(
+      { team: { $elemMatch: match } },
+      { projection: { version: 1, data: 1, team: { $elemMatch: match } } },
+    );
+    if (!owner) return denied(res);
+    const grant = owner.team[0];
+    const key = enroll(owner.data, grant);
+    const update = { $set: { "team.$.accepted": true } };
+    if (key) {
+      if (BSON.calculateObjectSize(owner.data) > 12000000)
+        return error(
+          res,
+          413,
+          "Workspace storage limit reached. Ask the owner to free up space.",
+        );
+      update.$set["data." + key] = owner.data[key];
+      update.$inc = { version: 1 };
+    }
+    const result = await users.updateOne(
+      {
+        _id: owner._id,
+        version: owner.version,
+        team: {
+          $elemMatch: {
+            ...match,
+            role: grant.role,
+            episodeIds: grant.episodeIds ?? { $exists: false },
+          },
+        },
+      },
+      update,
+    );
+    if (result.matchedCount) return res.json({ ok: true });
+  }
+  return error(
+    res,
+    409,
+    "The project changed. Please accept the invitation again.",
+  );
+}
+
 const named = { projection: { name: 1, email: 1 } };
 
 export async function installTeam(api, users) {
@@ -241,11 +348,10 @@ export async function installTeam(api, users) {
       .parse(req.body.action);
     const match = { id, member: String(req.actor) };
     if (action !== "leave") match.accepted = false;
+    if (action === "accept") return acceptInvitation(users, match, res);
     const result = await users.updateOne(
       { team: { $elemMatch: match } },
-      action === "accept"
-        ? { $set: { "team.$.accepted": true } }
-        : { $pull: { team: match } },
+      { $pull: { team: match } },
     );
     if (!result.matchedCount) return denied(res);
     res.json({ ok: true });

@@ -15,9 +15,9 @@ import { gsap } from "gsap";
 import { useGSAP } from "@gsap/react";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import "./episodes.css";
-import { episodeScenes, episodesOf, read } from "../store";
+import { findProject, episodeScenes, episodesOf, read } from "../store";
 import { breakdown } from "./breakdown";
-import { access, write } from "../api";
+import { access, write, refreshForEdit } from "../api";
 import ProjectImage from "../components/ProjectImage";
 import "./prep.css";
 
@@ -224,6 +224,29 @@ function ProfileDialog({ item, group, data, scenes, save, close }) {
 }
 
 export default function Prep({ project }) {
+  // Acceptance happens in another session. Refresh before mounting editable
+  // forms so their initial directory and write version stay together.
+  const [loaded, setLoaded] = useState(null);
+  const id = project.id;
+  useEffect(() => {
+    let live = true;
+    refreshForEdit(() => live, true)
+      .then(() => {
+        if (live) setLoaded({ id, project: findProject(id) });
+      })
+      .catch((error) => {
+        if (live) setLoaded({ id, error: error.message });
+      });
+    return () => {
+      live = false;
+    };
+  }, [id]);
+  if (loaded?.id !== id) return <p role="status">Loading pre-production…</p>;
+  if (!loaded.project)
+    return <p role="alert">{loaded.error || "Project unavailable."}</p>;
+  return <ProductionTools project={loaded.project} />;
+}
+function ProductionTools({ project }) {
   const [params, setParams] = useSearchParams();
   if (project.type !== "Web Series") return <Tools project={project} />;
   const list = episodesOf(project);
