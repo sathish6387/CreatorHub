@@ -107,7 +107,7 @@ function addContact(plan, grant) {
   return true;
 }
 
-function enroll(data, grant) {
+export function enroll(data, grant) {
   const project = data.projects?.find((p) => p.id === grant.projectId);
   if (!project || !["ad", "artist"].includes(grant.role)) return;
   const key = "prep:" + project.id;

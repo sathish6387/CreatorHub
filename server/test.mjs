@@ -1,3 +1,4 @@
+import { backfillDirectory } from "./backfill-directory.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -2703,3 +2704,84 @@ test(
     );
   },
 );
+
+test("existing accepted team members are backfilled once, only in assigned directories", async (t) => {
+  const { db } = await setup(t);
+  const users = db.collection("users");
+  const a = randomUUID(),
+    b = randomUUID(),
+    c = randomUUID();
+  const grant = (role, projectId, name, extra = {}) => ({
+    id: randomUUID(),
+    projectId,
+    role,
+    accepted: true,
+    name,
+    email: name.toLowerCase() + "@example.com",
+    ...extra,
+  });
+  const team = [
+    grant("artist", 11, "Mira"),
+    grant("ad", 11, "Jay"),
+    grant("artist", 11, "Waiting", { accepted: false }),
+    grant("reviewer", 11, "Reviewer"),
+    grant("ad", 22, "Sam", { episodeIds: [a, c] }),
+    grant("artist", 22, "Ann", { episodeIds: [b] }),
+    grant("artist", 22, "Gone", { episodeIds: [randomUUID()] }),
+  ];
+  const saved = {
+    id: "actor",
+    name: "Mira",
+    email: "",
+    phone: "555",
+    characterIds: ["part"],
+    notes: "Keep",
+  };
+  const crew = {
+    id: "ad",
+    name: "Jay",
+    email: "JAY@example.com",
+    phone: "555",
+    department: "Direction",
+    role: "AD",
+  };
+  const data = {
+    projects: [film(11, "Test"), { ...film(22, "Series"), type: "Web Series" }],
+    "prep:11": {
+      cast: [saved],
+      crew: [crew],
+      characters: [{ id: "part", name: "Lead" }],
+      locations: [],
+    },
+    "script:22": { episodes: [a, b, c].map((id) => ({ id })), scenes: [] },
+  };
+  const { insertedId: _id } = await users.insertOne({
+    version: 5,
+    email: "test@example.com",
+    team,
+    data,
+  });
+  const read = () => users.findOne({ _id });
+  const preview = await backfillDirectory(users);
+  assert.equal(preview.adChanges, 1);
+  assert.equal(preview.artistChanges, 2);
+  assert.deepEqual((await read()).data, data);
+  assert.equal((await backfillDirectory(users, true)).updated, 1);
+  const result = await read();
+  assert.equal(result.version, 6);
+  assert.deepEqual(result.team, team);
+  assert.deepEqual(result.data["prep:11"].cast, [
+    { ...saved, email: "mira@example.com", automatic: false },
+  ]);
+  assert.deepEqual(result.data["prep:11"].crew, [crew]);
+  const plans = result.data["prep:22"].byEpisode;
+  assert.equal(Object.keys(plans).length, 3);
+  for (const id of [a, c]) {
+    assert.equal(plans[id].crew[0].name, "Sam");
+    assert.equal(plans[id].cast.length, 0);
+  }
+  assert.equal(plans[b].cast[0].name, "Ann");
+  assert.equal(plans[b].crew.length, 0);
+  assert.equal((await backfillDirectory(users, true)).updated, 0);
+  assert.deepEqual(await read(), result);
+});
