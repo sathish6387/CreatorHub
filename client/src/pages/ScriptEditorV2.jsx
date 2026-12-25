@@ -122,6 +122,7 @@ function Editor({ ref, shared = false, episode, scope, draft }) {
   );
   const recoveryBase = useRef(recovered?.base);
   const [notice, setNotice] = useState(Boolean(recovered));
+  const [online, setOnline] = useState(() => navigator.onLine);
   const [localStatus, setLocalStatus] = useState("");
   const [scenes, setScenes] = useState(
     () => recovered?.scenes || episodeScenes(project, episode),
@@ -156,15 +157,17 @@ function Editor({ ref, shared = false, episode, scope, draft }) {
   const [error, setError] = useState("");
   const [conflicts, review] = useState([]);
   const protect = useCallback(
-    async (rows, selected) => {
+    async (rows, selected, offline = !navigator.onLine) => {
       protecting.current = true;
       try {
         await backup({
+          offline,
           scenes: rows,
           activeSceneId: selected,
           base: recoveryBase.current || episodeScenes(project, episode),
         });
         setLocalStatus("Saved locally in this browser.");
+        return true;
       } catch {
         setLocalStatus(
           "Local backup failed. Download your text before leaving.",
@@ -178,7 +181,8 @@ function Editor({ ref, shared = false, episode, scope, draft }) {
     if (!dirty) return;
     latestEdit.current = { scenes, activeSceneId };
     const persist = () => {
-      if (protecting.current) void protect(scenes, activeSceneId);
+      if (!navigator.onLine || protecting.current)
+        void protect(scenes, activeSceneId);
     };
     persist();
     window.addEventListener("pagehide", persist);
@@ -192,6 +196,16 @@ function Editor({ ref, shared = false, episode, scope, draft }) {
       const task = pending.current.then(async () => {
         try {
           if (snapshot !== revision.current) return false;
+          if (!navigator.onLine) {
+            const stored = await protect(nextScenes, nextId, true);
+            if (snapshot !== revision.current) return false;
+            if (!stored) throw new Error("Could not save offline.");
+            setSaveState("local");
+            setDirty(false);
+            review([]);
+            setError("");
+            return true;
+          }
           function integrate(base, remote) {
             if (!same(base, remote)) {
               const merged = mergeScript(base, nextScenes, remote, choices);
@@ -290,7 +304,11 @@ function Editor({ ref, shared = false, episode, scope, draft }) {
             if (latest) await protect(latest.scenes, latest.activeSceneId);
             return false;
           }
-          await protect(nextScenes, nextId);
+          await protect(
+            nextScenes,
+            nextId,
+            !navigator.onLine || e.network === true,
+          );
           if (snapshot !== revision.current) return false;
           setError(e.message);
           setSaveState("failed");
@@ -303,11 +321,26 @@ function Editor({ ref, shared = false, episode, scope, draft }) {
     [id, scenes, activeSceneId, episode, project, protect, backup],
   );
   useEffect(() => {
-    if (!dirty || saveState !== "failed" || conflicts.length) return;
-    const retry = () => save();
-    window.addEventListener("online", retry);
-    return () => window.removeEventListener("online", retry);
-  }, [dirty, saveState, conflicts, save]);
+    const update = () => setOnline(navigator.onLine);
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    update();
+    return () => {
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+    };
+  }, []);
+  useEffect(() => {
+    if (!online || conflicts.length) return;
+    if (saveState === "local") {
+      const sync = setTimeout(() => save(), 0);
+      return () => clearTimeout(sync);
+    }
+    if (saveState === "failed" && error.startsWith("Cannot reach")) {
+      const retry = setTimeout(() => save(), 10000);
+      return () => clearTimeout(retry);
+    }
+  }, [online, dirty, saveState, conflicts.length, save, error]);
   useImperativeHandle(ref, () => ({ flush: () => (dirty ? save() : true) }), [
     dirty,
     save,
@@ -336,9 +369,12 @@ function Editor({ ref, shared = false, episode, scope, draft }) {
   useEffect(() => {
     if (!dirty) return undefined;
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => save(scenes, activeSceneId), 900);
+    timer.current = window.setTimeout(
+      () => save(scenes, activeSceneId),
+      online ? 900 : 160,
+    );
     return () => window.clearTimeout(timer.current);
-  }, [activeSceneId, dirty, save, scenes]);
+  }, [activeSceneId, dirty, save, scenes, online]);
 
   useEffect(() => {
     const warn = (event) => {
@@ -484,11 +520,13 @@ function Editor({ ref, shared = false, episode, scope, draft }) {
   }
   const leave = () => navigate(`/projects/${id}` + (episode ? "/script" : ""));
   const saveLabel =
-    saveState === "saving"
-      ? "Saving"
-      : saveState === "failed"
-        ? "Save failed"
-        : "Saved";
+    saveState === "local"
+      ? "Saved offline"
+      : saveState === "saving"
+        ? "Saving"
+        : saveState === "failed"
+          ? "Save failed"
+          : "Saved";
 
   return (
     <div
@@ -554,6 +592,14 @@ function Editor({ ref, shared = false, episode, scope, draft }) {
           </button>
         </div>
       </header>
+      {!online && (
+        <div
+          className="text-center text-sm py-2 bg-amber-950 text-amber-100"
+          role="status"
+        >
+          Offline · Changes sync when you reconnect.
+        </div>
+      )}
       {notice && (
         <div
           className="flex items-center justify-center gap-3 py-2 text-sm"

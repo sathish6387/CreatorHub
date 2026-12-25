@@ -631,6 +631,44 @@ test(
     await secondTab.reload();
     assert.equal(await title.inputValue(), "Final scene");
     await secondTab.close();
+    await page.waitForFunction(() => navigator.serviceWorker.controller);
+    const pilotUrl = page.url();
+    await context.setOffline(true);
+    await action.fill("பயணம் · offline pilot");
+    const local = page.getByText("Saved offline", { exact: true });
+    await local.waitFor();
+    await page.reload();
+    await local.waitFor();
+    assert.equal(await action.inputValue(), "பயணம் · offline pilot");
+    await page.getByLabel("Switch episode").selectOption({ index: 0 });
+    await page.waitForFunction(
+      () =>
+        document.querySelector("[name=sceneTitle]")?.value === "Final scene",
+    );
+    await titleInput.fill("Offline finale");
+    await local.waitFor();
+    await context.setOffline(false);
+    await savedIn(page);
+    // Verify both writes on the server before reopening either script.
+    const synced = await page.waitForFunction(async () => {
+      const response = await fetch("/api/workspace", {
+        headers: { "X-CreatorHub": "1" },
+      });
+      const { data } = await response.json();
+      const scenes = data["script:" + location.pathname.split("/")[2]].scenes;
+      return (
+        scenes.some((s) => s.sceneTitle === "Offline finale") &&
+        scenes.some((s) =>
+          s.blocks.some((b) => b.content === "பயணம் · offline pilot"),
+        )
+      );
+    });
+    assert.ok(await synced.jsonValue());
+    await page.reload();
+    assert.equal(await titleInput.inputValue(), "Offline finale");
+    await page.goto(pilotUrl);
+    await savedIn(page);
+    assert.equal(await action.inputValue(), "பயணம் · offline pilot");
   },
 );
 

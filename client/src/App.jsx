@@ -1,7 +1,8 @@
 import "./pages/writing.css";
 import Auth from "./Auth";
 import "./access.css";
-import { write, deleteProject, sharedBase } from "./api";
+import { syncClosed } from "./syncClosed";
+import { write, deleteProject, sharedBase, offlineLibrary } from "./api";
 import { lazy, Suspense, useState, useEffect, useRef } from "react";
 import {
   createBrowserRouter,
@@ -28,7 +29,7 @@ import CreateProjectModal from "./components/CreateProjectModal";
 import { Gallery, Activity, Feature } from "./pages/Dashboard";
 import Studio from "./pages/Studio";
 import Episodes from "./pages/Episodes";
-import { selectedEpisode } from "./store";
+import { selectedEpisode, episodesOf } from "./store";
 import ScriptEditorV2 from "./pages/ScriptEditorV2";
 import ScenesManagement from "./pages/ScenesManagement";
 import { projects, findProject, create, script, read } from "./store";
@@ -447,11 +448,98 @@ function Workspace() {
     </div>
   );
 }
+function PendingSync() {
+  const { pathname, search } = useLocation();
+  const [pending, setPending] = useState([]);
+  useEffect(() => {
+    let alive = true,
+      timer;
+    async function sync() {
+      clearTimeout(timer);
+      if (!navigator.onLine) return;
+      const links = await syncClosed(
+        new URL(pathname + search, location.origin),
+      ).catch(() => []);
+      if (!alive) return;
+      setPending(links);
+      if (links.length) timer = setTimeout(sync, 30000);
+    }
+    window.addEventListener("online", sync);
+    sync();
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+      window.removeEventListener("online", sync);
+    };
+  }, [pathname, search]);
+  return pending.length ? (
+    <Link
+      className="fixed z-50 bottom-3 right-3 rounded bg-amber-200 p-3 text-black"
+      to={pending[0]}
+    >
+      Offline edits pending · Open script
+    </Link>
+  ) : null;
+}
+
+function OfflineScripts() {
+  useEffect(() => {
+    const reload = () => window.location.reload();
+    window.addEventListener("online", reload);
+    return () => window.removeEventListener("online", reload);
+  }, []);
+  return (
+    <main className="mx-auto max-w-2xl p-6">
+      <h1 className="text-2xl font-semibold">Offline scripts</h1>
+      <p className="my-4">
+        Keep writing here. Changes sync when you reconnect.
+      </p>
+      {projects().map((project) => {
+        const path = "/projects/" + project.id + "/script";
+        return (
+          <section key={project.id} className="my-4">
+            {project.type === "Web Series" ? (
+              <>
+                <h2>{project.name}</h2>
+                {episodesOf(project).map((ep) => (
+                  <Link
+                    className="block py-3 text-amber-200"
+                    key={ep.id}
+                    to={path + "?episode=" + ep.id}
+                  >
+                    Episode {ep.number} · {ep.title}
+                  </Link>
+                ))}
+              </>
+            ) : (
+              <Link className="block py-3 text-amber-200" to={path}>
+                {project.name}
+              </Link>
+            )}
+          </section>
+        );
+      })}
+      <a href="/" className="gold">
+        Reconnect to dashboard
+      </a>
+    </main>
+  );
+}
 function Screen() {
   const { pathname } = useLocation();
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [pathname]);
+  if (offlineLibrary()) {
+    const project = findProject(pathname.split("/")[2]);
+    if (
+      !project ||
+      !/^\/projects\/[^/]+\/script$/.test(pathname) ||
+      (project.type === "Web Series" &&
+        !selectedEpisode(project, window.location))
+    )
+      return <OfflineScripts />;
+  }
   if (sharedBase)
     return (
       <Suspense
@@ -479,6 +567,7 @@ const router = createBrowserRouter(
       path: "*",
       element: (
         <Auth>
+          <PendingSync />
           <Screen />
         </Auth>
       ),

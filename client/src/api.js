@@ -1,4 +1,6 @@
+import { cachedScripts, forgetScripts, storeScripts } from "./localDraft.js";
 let current;
+export const offlineLibrary = () => current?.offline;
 export const sharedBase =
   globalThis.location?.pathname.match(
     /^\/shared\/[a-f0-9-]{36}(?=\/|$)/,
@@ -31,7 +33,10 @@ export async function request(path, method = "GET", body, signal) {
       body: JSON.stringify(body),
     });
   } catch {
-    throw new Error("Cannot reach CreatorHub. Check the server and retry.");
+    throw Object.assign(
+      new Error("Cannot reach CreatorHub. Check the server and retry."),
+      { network: true },
+    );
   }
   const result = await response.json().catch(() => null);
   if (!response.ok || !result) {
@@ -44,9 +49,19 @@ export async function request(path, method = "GET", body, signal) {
 export async function restore() {
   try {
     current = await request("workspace");
+    await storeScripts(current, sharedBase, true);
     return account();
   } catch (error) {
-    if (error.status === 401) return null;
+    if (error.network) {
+      current = await cachedScripts(sharedBase).catch(() => null);
+      if (current) return account();
+    }
+    if (error.status === 401) {
+      await forgetScripts();
+      return null;
+    }
+    if (sharedBase && [403, 404].includes(error.status))
+      await forgetScripts(sharedBase);
     throw error;
   }
 }
@@ -68,7 +83,8 @@ export function refreshForEdit(prepare) {
       );
     }
     if (!prepare(latest.data)) return false;
-    Object.assign(workspace, latest);
+    Object.assign(workspace, latest, { offline: false });
+    void storeScripts(workspace, sharedBase);
     return true;
   });
   queue = task.catch(() => {});
@@ -100,11 +116,13 @@ export async function authenticate(register, form) {
     body,
   );
   current = sharedBase ? await request("workspace") : signedIn;
+  await storeScripts(current, sharedBase, true);
   return account();
 }
 export async function logout() {
   await queue;
   await request("logout", "POST", {});
+  await forgetScripts();
   current = null;
   location.replace("/");
 }
@@ -153,6 +171,10 @@ function commit(path, method, value, apply, episodeId) {
   const workspace = current;
   const task = queue.then(async () => {
     if (!workspace || workspace !== current) throw new Error("Sign in again.");
+    if (workspace.offline)
+      throw Object.assign(new Error("Reconnect to sync your script."), {
+        status: 409,
+      });
     const result = await request(path, method, {
       account: workspace.user.id,
       version: workspace.version,
@@ -161,8 +183,25 @@ function commit(path, method, value, apply, episodeId) {
     });
     workspace.version = result.version;
     apply(workspace.data, result);
+    if (/^workspace\/(script:|projects|scenes:)|^projects\//.test(path))
+      await storeScripts(workspace, sharedBase);
     window.dispatchEvent(new Event("workspace-saved"));
   });
   queue = task.catch(() => {});
   return task;
+}
+
+export async function acceptSync(workspace, key, result, value) {
+  if (
+    !current ||
+    current.user.id !== workspace.user.id ||
+    current.version !== workspace.version
+  )
+    return;
+  workspace.data[key] = result.series ?? { ...value, ...result.activity };
+  Object.assign(current, workspace, {
+    offline: false,
+    version: result.version,
+  });
+  await storeScripts(current, sharedBase);
 }
